@@ -1,33 +1,33 @@
 import { useEffect } from 'react';
+import { useUndo } from './UndoProvider';
 
-const UNDO_MS = 5000;
+const VISIBLE_MS = 6_000;
 
-export function UndoToast({
-  message,
-  hasRestDock,
-  onUndo,
-  onDismiss,
-}: {
-  message: string;
-  hasRestDock?: boolean;
-  onUndo: () => void;
-  onDismiss: () => void;
-}) {
+export function UndoToast() {
+  const { notice, dismiss } = useUndo();
+
   useEffect(() => {
-    const id = window.setTimeout(onDismiss, UNDO_MS);
+    if (!notice) return;
+    const id = window.setTimeout(dismiss, VISIBLE_MS);
     return () => window.clearTimeout(id);
-  }, [message, onDismiss]);
+  }, [notice, dismiss]);
 
+  if (!notice) return null;
+  const { message, undo } = notice;
   return (
-    <div
-      className={hasRestDock ? 'undo-toast has-rest-dock' : 'undo-toast'}
-      role="status"
-      aria-live="polite"
-    >
-      <span className="undo-toast-msg">{message}</span>
-      <button type="button" className="undo-toast-btn" onClick={onUndo}>
-        Undo
-      </button>
+    <div className="toast" role="status">
+      <span>{message}</span>
+      {undo && (
+        <button
+          type="button"
+          onClick={() => {
+            dismiss();
+            void undo();
+          }}
+        >
+          Undo
+        </button>
+      )}
     </div>
   );
 }

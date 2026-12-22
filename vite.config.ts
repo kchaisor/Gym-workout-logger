@@ -21,7 +21,7 @@ export default defineConfig({
       manifest: {
         name: 'Gym Workout Logger',
         short_name: 'Gym Log',
-        description: 'Local-first gym workout logger for iPhone.',
+        description: 'Fast gym workout logging for iPhone, with targets from Liftwright.',
         theme_color: '#0c0d0f',
         background_color: '#0c0d0f',
         display: 'standalone',
@@ -51,6 +51,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
         navigateFallback: `${base}index.html`,
+        // Workout data always comes from the server, never from the offline copy of the app.
+        navigateFallbackDenylist: [/^\/api\//],
       },
     }),
   ],

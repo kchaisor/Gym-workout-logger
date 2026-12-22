@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { BackupPayload, GymState } from '../types.js';
+import type { BackupPayload, GymState } from '../v1Types.js';
 import { isDateKey, toDateKey, toInstant } from './dates.js';
 import type {
   GymTx,

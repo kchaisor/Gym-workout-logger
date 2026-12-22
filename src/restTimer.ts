@@ -1,29 +1,84 @@
-export const REST_PRESETS = [120, 180, 300] as const;
-export type RestPreset = (typeof REST_PRESETS)[number];
-export const DEFAULT_REST_SECONDS: RestPreset = 180;
+export const REST_PRESETS = [60, 90, 120, 180] as const;
+export const REST_NUDGE_SECONDS = 15;
 
-export function isRestPreset(value: unknown): value is RestPreset {
-  return typeof value === 'number' && (REST_PRESETS as readonly number[]).includes(value);
+export type RestPrefs = {
+  /** Start counting as soon as a set is logged; otherwise the bar only offers to. */
+  auto: boolean;
+  seconds: number;
+};
+
+export const DEFAULT_REST_PREFS: RestPrefs = { auto: true, seconds: 180 };
+
+export type RestTimer = {
+  exercise: string;
+  /** What a full progress bar stands for. */
+  totalSeconds: number;
+  /** Null while the bar is only offering a rest. */
+  endsAtMs: number | null;
+};
+
+/** How long "Rest done" stays up before the bar clears itself. */
+const DONE_VISIBLE_MS = 60_000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
-/** Keeps 120 / 180 / 300. Missing, invalid, or old 45 / 60 / 90 prefs become 180. */
-export function normalizeRestSeconds(value: unknown): RestPreset {
-  return isRestPreset(value) ? value : DEFAULT_REST_SECONDS;
+export function isRestPrefs(value: unknown): value is RestPrefs {
+  return (
+    isRecord(value) &&
+    typeof value.auto === 'boolean' &&
+    REST_PRESETS.some((preset) => preset === value.seconds)
+  );
 }
 
-/** Compact gym-floor label for a preset button (~390px). */
-export function formatRestPresetLabel(seconds: number): string {
-  return `${Math.round(seconds / 60)}m`;
+export function isRestTimer(value: unknown): value is RestTimer | null {
+  if (value === null) return true;
+  return (
+    isRecord(value) &&
+    typeof value.exercise === 'string' &&
+    typeof value.totalSeconds === 'number' &&
+    (value.endsAtMs === null || typeof value.endsAtMs === 'number')
+  );
 }
 
-/** Remaining whole seconds to show on the gym-floor clock. */
-export function restSecondsLeft(endsAtMs: number, nowMs = Date.now()): number {
-  return Math.max(0, Math.ceil((endsAtMs - nowMs) / 1000));
+export function startRest(exercise: string, seconds: number, nowMs = Date.now()): RestTimer {
+  return { exercise, totalSeconds: seconds, endsAtMs: nowMs + seconds * 1000 };
 }
 
-export function formatRestClock(totalSeconds: number): string {
-  const s = Math.max(0, Math.ceil(totalSeconds));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, '0')}`;
+/** What logging a set does to the bar: a running countdown, or an offer of one. */
+export function restAfterSet(exercise: string, prefs: RestPrefs, nowMs = Date.now()): RestTimer {
+  const timer = startRest(exercise, prefs.seconds, nowMs);
+  return prefs.auto ? timer : { ...timer, endsAtMs: null };
+}
+
+export function restSecondsLeft(timer: RestTimer, nowMs = Date.now()): number {
+  if (timer.endsAtMs === null) return timer.totalSeconds;
+  return Math.max(0, Math.ceil((timer.endsAtMs - nowMs) / 1000));
+}
+
+/** Adds or removes time from what is left. Taking away more than is left ends the rest. */
+export function adjustRest(timer: RestTimer, delta: number, nowMs = Date.now()): RestTimer | null {
+  const left = restSecondsLeft(timer, nowMs) + delta;
+  if (left <= 0) return null;
+  return {
+    ...timer,
+    totalSeconds: Math.max(timer.totalSeconds + delta, left),
+    endsAtMs: nowMs + left * 1000,
+  };
+}
+
+/** 1 when full, 0 when done. */
+export function restProgress(timer: RestTimer, nowMs = Date.now()): number {
+  if (timer.endsAtMs === null) return 1;
+  const left = (timer.endsAtMs - nowMs) / 1000 / timer.totalSeconds;
+  return Math.min(1, Math.max(0, left));
+}
+
+export function isRestStale(timer: RestTimer, nowMs = Date.now()): boolean {
+  return timer.endsAtMs !== null && nowMs - timer.endsAtMs > DONE_VISIBLE_MS;
+}
+
+export function formatRestClock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }

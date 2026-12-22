@@ -32,4 +32,11 @@ describe('repo rules', () => {
   it('serves the frontend from the address Vite builds it for', () => {
     expect(read('vite.config.ts')).toContain(`const base = '${APP_BASE}';`);
   });
+
+  it('keeps the offline copy of the app away from the API', () => {
+    const config = read('vite.config.ts');
+    expect(config).toContain('navigateFallbackDenylist: [/^\\/api\\//]');
+    // Caching answers at run time would show old workouts as if they were current.
+    expect(config).not.toContain('runtimeCaching');
+  });
 });

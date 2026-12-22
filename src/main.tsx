@@ -2,7 +2,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
-import { GymProvider } from './store';
 import './styles.css';
 
 let swRefreshing = false;
@@ -30,8 +29,6 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <GymProvider>
-      <App />
-    </GymProvider>
+    <App />
   </StrictMode>,
 );

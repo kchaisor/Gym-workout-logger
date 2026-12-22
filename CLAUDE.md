@@ -13,6 +13,7 @@ Change it in the same commit as any behaviour it describes.
 | `TEST_DATABASE_URL=… npm test` | Also runs the server tests on a scratch Postgres |
 | `npm run build` | Frontend to `dist/`, server to `dist-server/` |
 | `npm start` | Runs the built server |
+| `npm run audit:iphone` | After a build: drives the screens in a phone-sized browser, then stops |
 
 All four checks must pass before work is done. Changes to `src/server/db/` or `db/migrations/` must
 also pass with `TEST_DATABASE_URL` set, because the default run never touches Postgres.
@@ -20,7 +21,7 @@ also pass with `TEST_DATABASE_URL` set, because the default run never touches Po
 ## Layout
 
 - `src/` is the React frontend; `src/server/` is the Node server. The server imports only types from
-  the frontend.
+  the frontend. The frontend imports only types from the server, plus `names.ts`.
 - `src/server/db/repository.ts` is the storage contract. The Postgres and in-memory versions must
   behave the same, and the shared tests check that they do.
 - `db/migrations/NNN_name.sql` runs in order on start. Never edit one that has shipped; add another.

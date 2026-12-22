@@ -9,8 +9,8 @@ Postgres database, so that:
 4. All v1 history comes across once, without duplicates.
 5. Deleting a set or workout can always be undone.
 
-Run 1 (this document's scope) is the server. Run 2 builds the iPhone screens on top of it. Until
-then the v1 screens in `src/` keep working from browser storage and do not call the server.
+Run 1 built the server. Run 2 replaced the v1 screens with the ones under [Screens](#screens), which
+keep every workout on the server and nothing but small settings on the phone.
 
 ## How it runs
 
@@ -200,20 +200,73 @@ It returns `{ alreadyImported, importRun, importedWorkouts, importedSets, warnin
 - **No events:** imported workouts are not sent to Liftwright. A workout imported while still open is
   sent when it is completed.
 - **Not imported:** `prefs` and `logDraft`, which are settings for one phone.
-
-## Run 2: what the screens can rely on
-
 - **Moving over:** v1 lives at another web address, so v2 cannot read its storage. Export a backup in
-  v1's Settings, pick that file in v2, and post it to `/api/import` unchanged.
-- **Swipe to delete:** call `DELETE`, show the Undo toast, and call `restore` if tapped. The response
-  holds the deleted row, so the screen need not keep a copy.
-- **Pre-filling:** `GET /api/exercises/:name/history` gives the last sessions and target in one call.
-  `sessions[0]` can be the workout under way; its `completed_at` is null.
-- **Finishing:** show `summary` from the complete response. Tapping twice is harmless.
-- **Set numbers:** after a delete and undo two sets can share a number. The order returned is stable, so
-  show the position in the list.
-- **Local development:** `npm run dev:server` and `npm run dev`; Vite forwards `/api`.
+  v1's Settings and import that file under Settings in v2. Do this before v2 is published at v1's
+  address: the v1 screens, and with them the export button, are gone once it is.
 
-To decide in Run 2: v1 logs sets with no signal, and v2 needs the server for each one. Adding a set
-twice makes two sets, so if the screens queue sets offline and resend them, `POST` needs an id chosen
-by the phone first.
+## Screens
+
+React in `src/`, built for an iPhone at 390 × 844 and dark only. `src/api.ts` is the one place that
+calls the server. It takes its types from the server's own code. The only server code the screens run is
+`src/server/names.ts`, so both sides agree on when two names are the same exercise.
+
+| Tab | Does |
+| --- | --- |
+| Workout | Start from a template or blank, or carry on with the open workout; log, correct and delete sets; finish |
+| Progress | Past workouts with their sets, and personal records with each exercise's sessions |
+| Program | Training days: start, create, edit, reorder, lock, delete |
+| Settings | Rest timer, Liftwright targets, Liftwright sync, v1 import |
+
+### Logging
+
+- **Open workout:** the Workout tab opens the newest workout with no `completed_at`. Starting another
+  while one is open asks first.
+- **Exercises shown:** the template's, then others already logged, then ones just picked. A picked
+  exercise with no sets yet is remembered on the phone only.
+- **Suggested set:** the set just logged today; else the Liftwright target; else the first set of the
+  last session. Anything typed wins until the set is logged. **Apply target** replaces what is typed.
+- **Set numbers:** after a delete and undo two sets can share a `set_number`, so the screens show the
+  position in the list.
+- **Signal:** each set is saved to the server as it is logged; there is no offline queue. With no
+  answer within 15 seconds the form keeps its values and says to check the list first, because
+  sending a set twice makes two sets. Queuing offline would need `POST` to accept an id chosen by the
+  phone.
+- **Finishing:** shows `summary` from the complete response. A finished workout cannot be reopened. A
+  workout with no sets offers Discard instead, so Liftwright is not sent an empty one.
+
+### Rest timer
+
+Presets of 60, 90, 120 and 180 seconds, with −15 s, +15 s and Skip. It starts when a set is logged or,
+with that switched off in Settings, offers to. Picking a preset makes it the usual rest. It lives on
+the phone, survives a reload and never covers the form. It makes no sound.
+
+### Delete and undo
+
+Swiping a row left reveals Delete; swiping past 60% of its width deletes at once. Every row can also be
+deleted with an ordinary button. The server is told straight away, and the toast offers Undo for
+6 seconds. Only the latest delete can be undone from the toast.
+
+### Program
+
+A locked day must be unlocked before it can be edited, but can always be started. Deleting a day is
+permanent, so it asks first.
+
+### Liftwright
+
+- **Dispatch / Retry now** sends what is due. It does not hurry an event waiting for its next retry, or
+  revive one that has `failed`.
+- Targets saved by hand have `source` `manual`. When `LIFTWRIGHT_API_SECRET` is set the screens cannot
+  save targets, because the phone is never given the secret.
+
+### Conventions
+
+- Touch targets are at least 44 × 44 points and nothing scrolls sideways.
+- Weight and RPE fields use the decimal keypad and accept a comma; reps uses the number keypad. Text
+  fields are at least 16px, or Safari zooms in on them.
+- Lime marks the main action, targets and good news. Red is only for deleting and errors.
+- The service worker keeps the app itself for offline opening. It never stores or answers `/api`.
+
+`npm run audit:iphone` (after `npm run build`) drives all of this in a phone-sized browser against a
+throwaway server and fails on small touch targets, sideways scrolling or page errors.
+
+For local development run `npm run dev:server` and `npm run dev`; Vite forwards `/api`.

@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseBackup, serializeBackup } from '../../backup';
-import type { GymState } from '../../types';
 import { parseHistory } from '../importer.js';
 import { readFixture, startTestApp, STORAGES, type Json, type TestApp } from './helpers.js';
 
@@ -71,9 +69,12 @@ describe('parseHistory', () => {
   });
 
   it('hashes the backup file and the raw app state of the same history equally', () => {
-    const state = demoState() as GymState;
-    const file = JSON.parse(JSON.stringify(serializeBackup(state))) as unknown;
-    const restored = parseBackup(file);
+    const state = demoState();
+    // How v1 wrote the file: everything except the unsaved screen state.
+    const { logDraft, ...kept } = demoState();
+    expect(logDraft).toBeDefined();
+    const file = { version: 1, exportedAt: '2026-11-20T09:00:00.000Z', ...kept };
+    const restored = { ...kept, prefs: {} };
 
     const { sourceHash } = parseHistory(state);
     expect(sourceHash).toMatch(/^[0-9a-f]{64}$/);
