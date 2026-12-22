@@ -4,6 +4,10 @@ Local-first iPhone gym logger. Weekly program, lock it, log weight × reps by ca
 
 Live: https://vinboy88.github.io/Gym-workout-logger/
 
+## v2 server (in progress)
+
+A private server with a Postgres database and a Liftwright connection is being added alongside this app. The screens above do not use it yet. See [SPEC.md](SPEC.md) for what it does and [CLAUDE.md](CLAUDE.md) for commands.
+
 ## Run locally
 
 ```bash

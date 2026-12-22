@@ -9,6 +9,10 @@ export default defineConfig({
   test: {
     environment: 'node',
   },
+  server: {
+    // `npm run dev:server` runs the API alongside the Vite dev server.
+    proxy: { '/api': 'http://localhost:3000' },
+  },
   plugins: [
     react(),
     VitePWA({

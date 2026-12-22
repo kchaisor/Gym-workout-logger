@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { webkit, devices } from 'playwright';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = join(__dirname, '..');
 const demoState = JSON.parse(
   readFileSync(join(__dirname, 'fixtures/hybrid-demo-state.json'), 'utf8'),
 );
