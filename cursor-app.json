@@ -1,0 +1,9 @@
+{
+  "name": "gym-workout-logger",
+  "visibility": "private",
+  "build": "npm ci --include=dev && npm run build",
+  "start": "npm start",
+  "port": 3000,
+  "healthcheck": "/api/health",
+  "database": "postgres"
+}

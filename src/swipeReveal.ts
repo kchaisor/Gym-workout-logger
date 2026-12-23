@@ -53,10 +53,7 @@ export function swipeReleaseAction(
   return 'close';
 }
 
-const SWIPE_EXCLUDE_SELECTOR =
-  '.set-chk, .set-val-input, .step-btn, input, textarea, button, .set-swipe-delete, .set-edit-actions';
-
+/** Typing and the revealed Delete button keep their own touches; the rest of the row can swipe. */
 export function isSwipeExcludedTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return Boolean(target.closest(SWIPE_EXCLUDE_SELECTOR));
+  return target instanceof Element && Boolean(target.closest('input, textarea, .swipe-delete'));
 }

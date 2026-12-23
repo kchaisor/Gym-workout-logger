@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "exportedAt": "2026-11-20T09:00:00.000Z",
+  "program": {
+    "id": "7f0c1f5e-program",
+    "title": "Weekly lift",
+    "locked": true,
+    "updatedAt": "2026-11-01T08:00:00.000Z"
+  },
+  "categories": [
+    { "id": "cat-push", "programId": "7f0c1f5e-program", "name": "Push", "sortOrder": 1 },
+    { "id": "cat-legs", "programId": "7f0c1f5e-program", "name": "Leg day", "sortOrder": 0 }
+  ],
+  "programExercises": [
+    { "id": "ex-squat", "categoryId": "cat-legs", "name": "Back squat", "sortOrder": 0 },
+    { "id": "ex-lunge", "categoryId": "cat-legs", "name": "Walking lunge", "sortOrder": 1, "retired": true },
+    { "id": "ex-legpress", "categoryId": "cat-legs", "name": "Leg press", "sortOrder": 1 },
+    { "id": "ex-ohp", "categoryId": "cat-push", "name": "Overhead press", "sortOrder": 0 },
+    { "id": "ex-dip", "categoryId": "cat-push", "name": "Dip", "sortOrder": 1 }
+  ],
+  "sessions": [
+    {
+      "id": "sess-ended",
+      "programId": "7f0c1f5e-program",
+      "date": "2026-11-05",
+      "startedAt": "2026-11-05T07:00:00.000Z",
+      "endedAt": "2026-11-05T08:00:00.000Z"
+    },
+    {
+      "id": "sess-never-closed",
+      "programId": "7f0c1f5e-program",
+      "startedAt": "2026-11-11T20:30:00.000Z"
+    },
+    {
+      "id": "sess-under-way",
+      "programId": "7f0c1f5e-program",
+      "date": "2026-11-20",
+      "startedAt": "2026-11-20T08:30:00.000Z"
+    }
+  ],
+  "setEntries": [
+    { "id": "s1", "sessionId": "sess-ended", "programExerciseId": "ex-squat", "weight": 100, "reps": 5, "sortOrder": 0, "createdAt": "2026-11-05T07:10:00.000Z" },
+    { "id": "s2", "sessionId": "sess-ended", "programExerciseId": "ex-squat", "weight": 102.5, "reps": 5, "sortOrder": 2, "createdAt": "2026-11-05T07:15:00.000Z" },
+    { "id": "s3", "sessionId": "sess-ended", "programExerciseId": "ex-lunge", "weight": 20, "reps": 12, "sortOrder": 0, "createdAt": "2026-11-05T07:30:00.000Z" },
+    { "id": "s4", "sessionId": "sess-never-closed", "programExerciseId": "ex-squat", "weight": 105, "reps": 3, "sortOrder": 0, "createdAt": "2026-11-11T20:40:00.000Z" },
+    { "id": "s5", "sessionId": "sess-never-closed", "programExerciseId": "ex-ohp", "weight": 50, "reps": 6, "sortOrder": 0, "createdAt": "2026-11-11T21:05:00.000Z" },
+    { "id": "s6", "sessionId": "sess-under-way", "programExerciseId": "ex-dip", "weight": 0, "reps": 10, "sortOrder": 0, "createdAt": "2026-11-20T08:40:00.000Z" }
+  ],
+  "exerciseNotes": [
+    { "sessionId": "sess-ended", "programExerciseId": "ex-squat", "text": "Belt on from 100" },
+    { "sessionId": "sess-ended", "programExerciseId": "ex-legpress", "text": "Machine was taken" }
+  ],
+  "prefs": {
+    "remindEnabled": true,
+    "everyDays": 7,
+    "afterSessions": 4,
+    "lastExportedAt": "2026-11-13T09:00:00.000Z",
+    "lastResetAt": "2026-11-13T09:00:00.000Z",
+    "sessionCountAtReset": 2,
+    "restSeconds": 180
+  }
+}
