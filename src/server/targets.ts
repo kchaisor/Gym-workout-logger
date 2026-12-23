@@ -26,6 +26,7 @@ export function readTarget(body: unknown, where?: string): TargetInput {
 export function readTargetList(body: unknown): TargetInput[] {
   const list = isRecord(body) ? body.targets : body;
   if (!Array.isArray(list)) throw badRequest('Send a list of targets, or { "targets": [...] }');
+  if (list.length > 200) throw badRequest('Send at most 200 targets at once');
   return list.map((item: unknown, index) => readTarget(item, `targets[${index}]`));
 }
 
@@ -47,7 +48,7 @@ function sameSecret(given: string, expected: string): boolean {
   return timingSafeEqual(digest(given), digest(expected));
 }
 
-/** With no secret configured, the private app gate is the only guard. */
+/** With no secret configured, a signed-in viewer is enough to write targets. */
 export function requireLiftwright(headers: IncomingHttpHeaders, secret: string | undefined): void {
   if (!secret) return;
   const bearer = /^Bearer (.+)$/i.exec(headers.authorization ?? '')?.[1];

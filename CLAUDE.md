@@ -39,7 +39,7 @@ also pass with `TEST_DATABASE_URL` set, because the default run never touches Po
 
 ## Never
 
-- Import `cursor/identity.ts`. The private app gate handles sign-in, and the import blocks
-  `publish_app`. Lint and a test both enforce this.
+- Import `cursor/identity.ts` from browser code. The server reads the signed-in viewer; the
+  screens never do. Lint and a test both enforce this.
 - Leave a dev server running in the background. Tests listen on port 0 and close in `afterEach`.
 - Push, merge or touch `main` without Kelvin's go. `main` publishes to GitHub Pages.

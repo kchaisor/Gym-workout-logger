@@ -127,7 +127,7 @@ describe.each(STORAGES)('dispatching (%s)', (storage) => {
   const dispatch = async () => (await app.call('POST', '/api/outbox/dispatch')).body;
   const event = async (): Promise<Json> => (await app.call('GET', '/api/outbox')).body.events[0];
 
-  async function startWithEvent(fetchImpl: typeof fetch, secret?: string): Promise<string> {
+  async function startWithEvent(fetchImpl: typeof fetch, secret = 'webhook-secret'): Promise<string> {
     app = await startTestApp(storage, {
       fetchImpl,
       liftwrightWebhookUrl: WEBHOOK,
@@ -172,11 +172,19 @@ describe.each(STORAGES)('dispatching (%s)', (storage) => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves the signature off when there is no secret', async () => {
+  it('does nothing, harmlessly, when no webhook secret is configured', async () => {
     const fetchImpl = fakeFetch(200);
-    await startWithEvent(fetchImpl);
-    await dispatch();
-    expect(fetchImpl.mock.calls[0][1]!.headers).not.toHaveProperty('X-GymLogger-Signature');
+    app = await startTestApp(storage, { fetchImpl, liftwrightWebhookUrl: WEBHOOK });
+    const { id } = await logWorkout(app, SETS);
+    await app.call('POST', `/api/workouts/${id}/complete`);
+    const before = await event();
+
+    expect(await dispatch()).toEqual({
+      skipped: true,
+      reason: 'LIFTWRIGHT_WEBHOOK_SECRET not configured',
+    });
+    expect(await event()).toEqual(before);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('waits out the backoff, then retries the identical event', async () => {
@@ -267,7 +275,10 @@ describe.each(STORAGES)('dispatching (%s)', (storage) => {
     await new Promise<void>((resolve) => liftwright.listen(0, '127.0.0.1', resolve));
     try {
       const { port } = liftwright.address() as AddressInfo;
-      app = await startTestApp(storage, { liftwrightWebhookUrl: `http://127.0.0.1:${port}/hook` });
+      app = await startTestApp(storage, {
+        liftwrightWebhookUrl: `http://127.0.0.1:${port}/hook`,
+        liftwrightWebhookSecret: 'webhook-secret',
+      });
       const { id } = await logWorkout(app, SETS);
       await app.call('POST', `/api/workouts/${id}/complete`);
       expect(await dispatch()).toMatchObject({ delivered: 1 });

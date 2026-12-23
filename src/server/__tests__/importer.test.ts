@@ -6,6 +6,15 @@ const demoState = (): Json => readFixture('hybrid-demo-state.json');
 const backup = (): Json => readFixture('backup-v1.json');
 
 describe('parseHistory', () => {
+  it('refuses a file with more sessions than the import cap', () => {
+    const file = backup();
+    file.sessions = Array.from({ length: 20_001 }, (_, index) => ({
+      ...file.sessions[0],
+      id: `sess-${index}`,
+    }));
+    expect(() => parseHistory(file)).toThrow('sessions has more than 20000 rows');
+  });
+
   it('reads a v1 backup file', () => {
     const plan = parseHistory(backup());
 

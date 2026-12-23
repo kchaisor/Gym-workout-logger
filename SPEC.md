@@ -19,14 +19,14 @@ One Node process (`src/server/index.ts`) serves the API under `/api` and the bui
 queued Liftwright events every 30 seconds.
 
 It is published as a private Grok Bot app described by `cursor-app.json`. The app's private gate is
-the only sign-in; the server has no user accounts.
+the sign-in; the server checks the signed-in viewer on every API route except `GET /api/health`.
 
 | Environment variable | Needed | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | In production | Postgres connection. Without it, data lives in memory for local use; with `NODE_ENV=production` the server refuses to start instead |
 | `PORT` | No (3000) | Port to listen on |
 | `LIFTWRIGHT_WEBHOOK_URL` | For delivery | Where finished workouts are sent. Events wait in the queue while it is unset |
-| `LIFTWRIGHT_WEBHOOK_SECRET` | Recommended | Signs each event so Liftwright can check it is genuine |
+| `LIFTWRIGHT_WEBHOOK_SECRET` | For delivery | Signs each event. Events wait in the queue while it is unset |
 | `LIFTWRIGHT_API_SECRET` | Optional | When set, writing targets requires it |
 
 ## Data model
@@ -130,7 +130,7 @@ POST <LIFTWRIGHT_WEBHOOK_URL>
 Content-Type: application/json
 Idempotency-Key: workout.completed:<workout id>
 X-GymLogger-Event: workout.completed
-X-GymLogger-Signature: sha256=<HMAC-SHA256 of the raw body, hex>   (when the secret is set)
+X-GymLogger-Signature: sha256=<HMAC-SHA256 of the raw body, hex>
 ```
 
 ```jsonc

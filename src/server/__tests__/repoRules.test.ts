@@ -19,14 +19,12 @@ describe('repo rules', () => {
     expect(scripts).toHaveProperty('start');
   });
 
-  it('never mentions cursor/identity in app code or config', () => {
-    const sources = readdirSync(`${root}src`, { recursive: true, encoding: 'utf8' })
-      .filter((file) => /\.tsx?$/.test(file) && !file.endsWith('repoRules.test.ts'))
+  it('reads the signed-in viewer on the server and never in the browser', () => {
+    const browser = readdirSync(`${root}src`, { encoding: 'utf8' })
+      .filter((file) => /\.tsx?$/.test(file))
       .map((file) => `src/${file}`);
-    const offenders = ['cursor-app.json', 'package.json', ...sources].filter((file) =>
-      read(file).includes('cursor/identity'),
-    );
-    expect(offenders).toEqual([]);
+    expect(browser.filter((file) => read(file).includes('cursor/identity'))).toEqual([]);
+    expect(read('src/server/auth.ts')).toContain('cursor/identity');
   });
 
   it('serves the frontend from the address Vite builds it for', () => {

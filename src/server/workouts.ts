@@ -134,6 +134,8 @@ export async function createWorkout(
   input: WorkoutInput,
   now: string,
 ): Promise<WorkoutView> {
+  const existing = await tx.listWorkouts({ limit: 1, offset: 0, includeDeleted: true });
+  if (existing.total >= 50_000) throw badRequest('This log already holds 50,000 workouts');
   const fromTemplate = await templateName(tx, input.template_id);
   const started_at = input.started_at ?? now;
   const workout: WorkoutRow = {
@@ -208,10 +210,10 @@ export async function addSet(
 ): Promise<SetRow> {
   // The lock also keeps two quick taps from both becoming "set 3".
   await lockLiveWorkout(tx, workoutId);
+  const logged = await tx.listSets([workoutId]);
+  if (logged.length >= 300) throw badRequest('A workout can hold at most 300 sets');
   const exercise = await ensureExercise(tx, input.exercise_name, now);
-  const siblings = (await tx.listSets([workoutId])).filter(
-    (set) => set.exercise_key === exercise.name_key,
-  );
+  const siblings = logged.filter((set) => set.exercise_key === exercise.name_key);
   const set: SetRow = {
     id: randomUUID(),
     workout_id: workoutId,

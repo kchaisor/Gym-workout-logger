@@ -10,7 +10,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build && npm run build:server",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "tsc -p tsconfig.server.json && tsc -p tsconfig.identity.json",
     "start": "node dist-server/server/index.js",
     "preview": "vite preview",
     "audit:iphone": "node scripts/iphone-audit.mjs",

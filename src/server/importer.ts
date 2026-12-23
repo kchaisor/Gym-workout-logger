@@ -44,6 +44,14 @@ export type ImportResult = {
 };
 
 const MAX_INTEGER = 2_147_483_647;
+/** Years of daily training still fit; a crafted file cannot fill the database. */
+const MAX_IMPORT_ROWS = {
+  categories: 200,
+  programExercises: 2_000,
+  sessions: 20_000,
+  setEntries: 200_000,
+  exerciseNotes: 50_000,
+} as const;
 
 /** Postgres cannot store NUL characters in text. */
 function text(row: Record<string, unknown>, field: string, where: string): string {
@@ -78,6 +86,10 @@ function rows<T extends { id: string }>(
 ): T[] {
   const list = source[field];
   if (!Array.isArray(list)) throw badRequest(`Not a gym export: ${field} is missing`);
+  const max = MAX_IMPORT_ROWS[field as keyof typeof MAX_IMPORT_ROWS];
+  if (max !== undefined && list.length > max) {
+    throw badRequest(`${field} has more than ${max} rows`);
+  }
   return list
     .map((item: unknown, index) => {
       const where = `${field}[${index}]`;
@@ -100,7 +112,11 @@ function readHistory(raw: unknown): History {
   if (!isRecord(raw.program)) throw badRequest('Not a gym export: program is missing');
 
   const notes = new Map<string, History['exerciseNotes'][number]>();
-  for (const item of Array.isArray(raw.exerciseNotes) ? (raw.exerciseNotes as unknown[]) : []) {
+  const notesSource = Array.isArray(raw.exerciseNotes) ? (raw.exerciseNotes as unknown[]) : [];
+  if (notesSource.length > MAX_IMPORT_ROWS.exerciseNotes) {
+    throw badRequest(`exerciseNotes has more than ${MAX_IMPORT_ROWS.exerciseNotes} rows`);
+  }
+  for (const item of notesSource) {
     // v1 ignores incomplete and repeated notes, so the importer does too.
     if (!isRecord(item) || typeof item.text !== 'string') continue;
     const { sessionId, programExerciseId } = item;

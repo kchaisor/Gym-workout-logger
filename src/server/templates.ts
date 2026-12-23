@@ -19,6 +19,7 @@ export type TemplateInput = {
 function readExercises(raw: unknown): ExerciseInput[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) throw badRequest('exercises must be a list');
+  if (raw.length > 80) throw badRequest('exercises can list at most 80 names');
   const seen = new Set<string>();
   return raw.map((item: unknown, index) => {
     const where = `exercises[${index}]`;
@@ -116,7 +117,9 @@ export async function createTemplate(
   now: string,
 ): Promise<TemplateView> {
   if (input.name === undefined) throw badRequest('name is required');
-  const last = (await tx.listTemplates()).at(-1);
+  const templates = await tx.listTemplates();
+  if (templates.length >= 100) throw badRequest('A program can have at most 100 days');
+  const last = templates.at(-1);
   const template: TemplateRow = {
     id: randomUUID(),
     name: input.name,

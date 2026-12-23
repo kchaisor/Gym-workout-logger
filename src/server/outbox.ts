@@ -43,7 +43,7 @@ function describeError(error: unknown, url: string): string {
 async function send(
   row: OutboxRow,
   url: string,
-  secret: string | undefined,
+  secret: string,
   fetchImpl: typeof fetch,
 ): Promise<string | null> {
   const body = JSON.stringify(row.payload_json);
@@ -54,7 +54,7 @@ async function send(
         'Content-Type': 'application/json',
         'Idempotency-Key': row.idempotency_key,
         'X-GymLogger-Event': row.event_type,
-        ...(secret ? { 'X-GymLogger-Signature': sign(body, secret) } : {}),
+        'X-GymLogger-Signature': sign(body, secret),
       },
       body,
       // Following a redirect would turn the POST into a GET and look like success.
@@ -116,6 +116,7 @@ export async function dispatchOutbox(
   }: DispatchOptions,
 ): Promise<DispatchSummary> {
   if (!webhookUrl) return { skipped: true, reason: 'LIFTWRIGHT_WEBHOOK_URL not configured' };
+  if (!webhookSecret) return { skipped: true, reason: 'LIFTWRIGHT_WEBHOOK_SECRET not configured' };
 
   const summary = { skipped: false as const, attempted: 0, delivered: 0, retrying: 0, failed: 0 };
   while (summary.attempted < BATCH_SIZE) {

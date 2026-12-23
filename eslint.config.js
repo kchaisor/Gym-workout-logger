@@ -2,21 +2,25 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'dist-server', 'dev-dist'] },
+  { ignores: ['dist', 'dist-server', 'dev-dist', 'cursor'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
     rules: {
       // `const { drop, ...keep } = row` is how fields are left out.
       '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
-      // The Grok Bot private app gate handles sign-in; importing this blocks publish_app.
+    },
+  },
+  {
+    files: ['src/*.{ts,tsx}'],
+    rules: {
       'no-restricted-imports': [
         'error',
         {
           patterns: [
             {
               group: ['**/cursor/identity', '**/cursor/identity.*'],
-              message: 'The private app gate handles auth, and this import blocks publish_app.',
+              message: 'Read the signed-in viewer on the server, never in the browser.',
             },
           ],
         },

@@ -1,6 +1,8 @@
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { requireViewer } from './auth.js';
 import { OUTBOX_STATUSES, type GymRepository, type OutboxStatus } from './db/repository.js';
 import { badRequest, HttpError } from './errors.js';
+import { checkRateLimit } from './rateLimit.js';
 import { exerciseHistory, lifetimeRecords } from './exercises.js';
 import { importHistory, parseHistory } from './importer.js';
 import { dispatchOutbox } from './outbox.js';
@@ -203,6 +205,13 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
     .end(JSON.stringify(body));
 }
 
+/** Health stays open for the host probe; every other API call needs a signed-in viewer. */
+async function guardApi(request: IncomingMessage, pathname: string): Promise<void> {
+  if (pathname === '/api/health') return;
+  const viewer = await requireViewer(request);
+  checkRateLimit(viewer.sub);
+}
+
 /** The app as an unstarted server: the caller picks the port and closes it. */
 export function createApp(options: AppOptions): Server {
   const router = buildRouter(options);
@@ -212,6 +221,7 @@ export function createApp(options: AppOptions): Server {
       // Not `new URL(request.url, base)`: "//host/x" would be read as another host.
       const url = new URL(`http://localhost${request.url ?? '/'}`);
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+        await guardApi(request, url.pathname);
         const { status, body } = await router.handle(request, url);
         sendJson(response, status, body);
       } else if (options.staticDir) {
