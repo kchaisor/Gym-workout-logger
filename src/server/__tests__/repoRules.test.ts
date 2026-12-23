@@ -12,7 +12,7 @@ describe('repo rules', () => {
     expect(config).toMatchObject({
       visibility: 'private',
       healthcheck: '/api/health',
-      database: { type: 'postgres' },
+      database: 'postgres',
     });
     const { scripts } = JSON.parse(read('package.json'));
     expect(scripts).toHaveProperty('build');

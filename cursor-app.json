@@ -5,5 +5,5 @@
   "start": "npm start",
   "port": 3000,
   "healthcheck": "/api/health",
-  "database": { "type": "postgres" }
+  "database": "postgres"
 }
