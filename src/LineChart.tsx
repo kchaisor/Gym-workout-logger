@@ -13,7 +13,9 @@ export function niceTicks(min: number, max: number): number[] {
   const rough = span / 3;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough) ?? 10 * power;
-  const start = Math.floor(min / step) * step;
+  let start = Math.floor(min / step) * step;
+  // Keep an unchanged lift off the bottom edge of the chart.
+  if (min === max && start === min) start = Math.max(0, start - step);
   const ticks = [start];
   while (ticks[ticks.length - 1] < max || ticks.length < 2) {
     ticks.push(Math.round((ticks[ticks.length - 1] + step) * 1000) / 1000);
