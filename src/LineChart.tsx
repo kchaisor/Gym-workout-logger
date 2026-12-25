@@ -7,19 +7,18 @@ export type ChartPoint = { id: string; date: string; value: number; label: strin
 const HEIGHT = 190;
 const PAD = { top: 14, right: 14, bottom: 24, left: 38 };
 
-/** Up to five round tick values covering the data. */
+/** Round tick values covering the data, at least 1 kg or 1 rep apart. */
 export function niceTicks(min: number, max: number): number[] {
-  const span = max - min || Math.max(1, Math.abs(max) * 0.1);
-  const rough = span / 3;
+  if (min === max) {
+    // An unchanged lift runs through the middle of the chart.
+    const step = max >= 20 ? 5 : 1;
+    return [Math.max(0, max - step), max, max + step];
+  }
+  const rough = Math.max(1, (max - min) / 3);
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough) ?? 10 * power;
-  let start = Math.floor(min / step) * step;
-  // Keep an unchanged lift off the bottom edge of the chart.
-  if (min === max && start === min) start = Math.max(0, start - step);
-  const ticks = [start];
-  while (ticks[ticks.length - 1] < max || ticks.length < 2) {
-    ticks.push(Math.round((ticks[ticks.length - 1] + step) * 1000) / 1000);
-  }
+  const ticks = [Math.floor(min / step) * step];
+  while (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);
   return ticks;
 }
 
@@ -37,7 +36,7 @@ export function LineChart({ title, points }: { title: string; points: ChartPoint
   }, []);
 
   const values = points.map((point) => point.value);
-  const ticks = niceTicks(Math.min(...values), Math.max(...values));
+  const ticks = [...new Set(niceTicks(Math.min(...values), Math.max(...values)))];
   const low = ticks[0];
   const high = ticks[ticks.length - 1];
   const times = points.map((point) => parseDateKey(point.date).getTime());
