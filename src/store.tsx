@@ -21,7 +21,8 @@ import { isDateKey, todayLocalDateKey } from './dates';
 import { loadState, saveState } from './db';
 import { upsertExerciseNote } from './exerciseNotes';
 import { heaviestMap } from './heaviest';
-import { createId, nowIso } from './ids';
+import { createId, formatSet, nowIso } from './ids';
+import { bestByExercise, sessionEndTime } from './workout';
 import {
   addExtraSetRow,
   emptyLogDraft,
@@ -44,6 +45,8 @@ import type {
 type GymStore = {
   ready: boolean;
   error: string | null;
+  /** Set while the latest change is on screen but not stored on the device. */
+  saveError: string | null;
   state: GymState | null;
   heaviest: Map<string, HeaviestSet>;
   openSession: Session | null;
@@ -61,25 +64,28 @@ type GymStore = {
   startSession: (date?: string) => Promise<Session>;
   setSessionDate: (date: string) => Promise<void>;
   endSession: () => Promise<void>;
+  deleteSession: (id: string) => Promise<void>;
   logSet: (programExerciseId: string, weight: number, reps: number, date?: string) => Promise<void>;
   setExerciseNote: (programExerciseId: string, text: string, date?: string) => Promise<void>;
   removeSet: (id: string) => Promise<void>;
   restoreSet: (entry: SetEntry) => Promise<void>;
-  updateSet: (id: string, patch: { weight?: number; reps?: number }) => Promise<void>;
+  updateSet: (id: string, patch: { weight: number; reps: number }) => Promise<void>;
   setStickyDraft: (
     exerciseId: string,
-    patch: Partial<{ weight: number; reps: number }>,
+    sticky: { weight: number; reps: number },
   ) => Promise<void>;
   addDraftSetRow: (exerciseId: string) => Promise<void>;
   setRestTimerDraft: (timer: RestTimerDraft | null) => Promise<void>;
   bumpRestTimer: (presetSeconds: RestPreset | 'extend30') => Promise<void>;
+  /** Backup JSON. Call markBackedUp once the file has actually left the app. */
   exportBackup: () => Promise<string>;
+  markBackedUp: () => Promise<void>;
   importBackup: (raw: unknown) => Promise<void>;
   backupDue: boolean;
   dismissBackupNudge: () => Promise<void>;
   setBackupPrefs: (
     patch: Partial<
-      Pick<BackupPrefs, 'remindEnabled' | 'everyDays' | 'afterSessions' | 'restSeconds'>
+      Pick<BackupPrefs, 'remindEnabled' | 'everyDays' | 'afterSessions' | 'restSeconds' | 'restAlert'>
     >,
   ) => Promise<void>;
   swapExercise: (id: string, name: string) => Promise<void>;
@@ -98,6 +104,39 @@ function bumpProgram(state: GymState): GymState {
   };
 }
 
+function findOpenSession(state: GymState): Session | null {
+  return (
+    [...state.sessions]
+      .reverse()
+      .find((session) => session.programId === state.program.id && !session.endedAt) ?? null
+  );
+}
+
+function sessionHasContent(state: GymState, sessionId: string): boolean {
+  return (
+    state.setEntries.some((set) => set.sessionId === sessionId) ||
+    state.exerciseNotes.some((note) => note.sessionId === sessionId)
+  );
+}
+
+function hasHistory(state: GymState, exerciseId: string): boolean {
+  return (
+    state.setEntries.some((set) => set.programExerciseId === exerciseId) ||
+    state.exerciseNotes.some((note) => note.programExerciseId === exerciseId)
+  );
+}
+
+/** Drop exercises from the program; ones with logged history are kept as retired. */
+function dropExercises(
+  state: GymState,
+  shouldDrop: (exercise: ProgramExercise) => boolean,
+): ProgramExercise[] {
+  return state.programExercises.flatMap((ex) => {
+    if (!shouldDrop(ex)) return [ex];
+    return hasHistory(state, ex.id) ? [{ ...ex, retired: true }] : [];
+  });
+}
+
 function assertUnlocked(state: GymState): void {
   if (state.program.locked) {
     throw new Error('Unlock the program to edit it');
@@ -107,12 +146,9 @@ function assertUnlocked(state: GymState): void {
 export function GymProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [state, setState] = useState<GymState | null>(null);
   const stateRef = useRef<GymState | null>(null);
-
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,6 +159,8 @@ export function GymProvider({ children }: { children: ReactNode }) {
           setState(loaded);
           setReady(true);
           void maybeUploadAutoBackup(loaded);
+          // Ask the browser not to evict the log when the phone runs low on space.
+          void navigator.storage?.persist?.().catch(() => undefined);
         }
       })
       .catch((err: unknown) => {
@@ -152,7 +190,13 @@ export function GymProvider({ children }: { children: ReactNode }) {
     };
     stateRef.current = normalized;
     setState(normalized);
-    await saveState(normalized);
+    try {
+      await saveState(normalized);
+      setSaveError(null);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Storage write failed');
+      throw err;
+    }
   }, []);
 
   const syncLogDraftSession = useCallback(
@@ -175,8 +219,8 @@ export function GymProvider({ children }: { children: ReactNode }) {
   );
 
   const heaviest = useMemo(
-    () => heaviestMap(state?.setEntries ?? []),
-    [state?.setEntries],
+    () => bestByExercise(state?.programExercises ?? [], heaviestMap(state?.setEntries ?? [])),
+    [state?.programExercises, state?.setEntries],
   );
 
   const backupDue = useMemo(
@@ -186,20 +230,15 @@ export function GymProvider({ children }: { children: ReactNode }) {
 
   const openSession = useMemo(() => {
     if (!state) return null;
-    return (
-      [...state.sessions]
-        .reverse()
-        .find((session) => session.programId === state.program.id && !session.endedAt) ??
-      null
-    );
+    return findOpenSession(state);
   }, [state]);
 
   useEffect(() => {
     if (!state || !openSession) return;
     const draft = state.logDraft ?? emptyLogDraft();
     if (draft.sessionId === openSession.id) return;
-    void persist(syncLogDraftSession(state, openSession.id));
-  }, [openSession?.id, persist, state, syncLogDraftSession]);
+    void update((current) => syncLogDraftSession(current, openSession.id)).catch(() => undefined);
+  }, [openSession?.id, state, syncLogDraftSession, update]);
 
   const setTitle = useCallback(
     async (title: string) => {
@@ -219,7 +258,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       if (current.categories.length === 0) {
         throw new Error('Add at least one day before locking');
       }
-      if (current.programExercises.length === 0) {
+      if (!current.programExercises.some((ex) => !ex.retired)) {
         throw new Error('Add at least one exercise before locking');
       }
       return bumpProgram({
@@ -285,7 +324,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
         return bumpProgram({
           ...current,
           categories: current.categories.filter((cat) => cat.id !== id),
-          programExercises: current.programExercises.filter((ex) => ex.categoryId !== id),
+          programExercises: dropExercises(current, (ex) => ex.categoryId === id),
         });
       });
     },
@@ -361,7 +400,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
         assertUnlocked(current);
         return bumpProgram({
           ...current,
-          programExercises: current.programExercises.filter((ex) => ex.id !== id),
+          programExercises: dropExercises(current, (ex) => ex.id === id),
         });
       });
     },
@@ -403,7 +442,9 @@ export function GymProvider({ children }: { children: ReactNode }) {
         const target = current.programExercises.find((ex) => ex.id === id);
         if (!target) return current;
         const ordered = sortByOrder(
-          current.programExercises.filter((ex) => ex.categoryId === target.categoryId),
+          current.programExercises.filter(
+            (ex) => ex.categoryId === target.categoryId && !ex.retired,
+          ),
         );
         const index = ordered.findIndex((ex) => ex.id === id);
         const swapWith = index + direction;
@@ -424,14 +465,12 @@ export function GymProvider({ children }: { children: ReactNode }) {
   );
 
   const startSession = useCallback(async (date?: string) => {
-    const current = state;
+    const current = stateRef.current;
     if (!current) throw new Error('Not ready');
     if (!current.program.locked) {
       throw new Error('Lock the program before logging');
     }
-    const existing = [...current.sessions]
-      .reverse()
-      .find((session) => session.programId === current.program.id && !session.endedAt);
+    const existing = findOpenSession(current);
     if (existing) return existing;
     const session: Session = {
       id: createId(),
@@ -441,7 +480,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
     };
     await persist({ ...current, sessions: [...current.sessions, session] });
     return session;
-  }, [persist, state]);
+  }, [persist]);
 
   const setSessionDate = useCallback(
     async (date: string) => {
@@ -460,14 +499,30 @@ export function GymProvider({ children }: { children: ReactNode }) {
 
   const endSession = useCallback(async () => {
     const next = await update((current) => ({
-      ...syncLogDraftSession(current, null),
-      sessions: current.sessions.map((session) =>
-        session.endedAt ? session : { ...session, endedAt: nowIso() },
-      ),
+      ...current,
+      // An open workout nothing was logged in leaves no trace in History.
+      sessions: current.sessions.flatMap((session) => {
+        if (session.endedAt) return [session];
+        if (!sessionHasContent(current, session.id)) return [];
+        return [{ ...session, endedAt: sessionEndTime(session, current.setEntries) }];
+      }),
       logDraft: emptyLogDraft(),
     }));
     void maybeUploadAutoBackup(next);
-  }, [syncLogDraftSession, update]);
+  }, [update]);
+
+  const deleteSession = useCallback(
+    async (id: string) => {
+      await update((current) => ({
+        ...current,
+        sessions: current.sessions.filter((session) => session.id !== id),
+        setEntries: current.setEntries.filter((set) => set.sessionId !== id),
+        exerciseNotes: current.exerciseNotes.filter((note) => note.sessionId !== id),
+        logDraft: current.logDraft?.sessionId === id ? emptyLogDraft() : current.logDraft,
+      }));
+    },
+    [update],
+  );
 
   const logSet = useCallback(
     async (programExerciseId: string, weight: number, reps: number, date?: string) => {
@@ -477,14 +532,12 @@ export function GymProvider({ children }: { children: ReactNode }) {
       if (!Number.isFinite(reps) || reps <= 0 || !Number.isInteger(reps)) {
         throw new Error('Enter reps');
       }
-      const current = state;
+      const current = stateRef.current;
       if (!current) throw new Error('Not ready');
       if (!current.program.locked) {
         throw new Error('Lock the program before logging');
       }
-      let session = [...current.sessions]
-        .reverse()
-        .find((item) => item.programId === current.program.id && !item.endedAt);
+      let session = findOpenSession(current);
       const sessions = [...current.sessions];
       if (!session) {
         session = {
@@ -509,9 +562,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       };
       const exercise = current.programExercises.find((ex) => ex.id === programExerciseId);
       const preset = normalizeRestSeconds(current.prefs.restSeconds ?? DEFAULT_REST_SECONDS);
-      const loggedCount =
-        siblings.length +
-        1;
+      const loggedCount = siblings.length + 1;
       const nextDraft = setStickyForExercise(
         logDraftForSession(current.logDraft, session.id),
         programExerciseId,
@@ -521,7 +572,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
         exerciseId: programExerciseId,
         exerciseName: exercise?.name ?? 'Lift',
         setNumber: loggedCount,
-        nextLabel: `${weight} kg × ${reps}`,
+        nextLabel: formatSet(weight, reps),
       };
       const restTimer = startRestTimer(nextDraft.restTimer, preset, restMeta);
 
@@ -532,7 +583,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
         logDraft: { ...nextDraft, restTimer },
       });
     },
-    [persist, state],
+    [persist],
   );
 
   const removeSet = useCallback(
@@ -556,31 +607,27 @@ export function GymProvider({ children }: { children: ReactNode }) {
   );
 
   const updateSet = useCallback(
-    async (id: string, patch: { weight?: number; reps?: number }) => {
+    async (id: string, patch: { weight: number; reps: number }) => {
+      if (!Number.isFinite(patch.weight) || patch.weight < 0) throw new Error('Enter a weight');
+      if (!Number.isInteger(patch.reps) || patch.reps <= 0) throw new Error('Enter reps');
       await update((current) => ({
         ...current,
-        setEntries: current.setEntries.map((set) => {
-          if (set.id !== id) return set;
-          const weight = patch.weight ?? set.weight;
-          const reps = patch.reps ?? set.reps;
-          return { ...set, weight, reps };
-        }),
+        setEntries: current.setEntries.map((set) =>
+          set.id === id ? { ...set, weight: patch.weight, reps: patch.reps } : set,
+        ),
       }));
     },
     [update],
   );
 
   const setStickyDraft = useCallback(
-    async (exerciseId: string, patch: Partial<{ weight: number; reps: number }>) => {
+    async (exerciseId: string, sticky: { weight: number; reps: number }) => {
       await update((current) => {
-        const sessionId =
-          [...current.sessions]
-            .reverse()
-            .find((s) => s.programId === current.program.id && !s.endedAt)?.id ?? null;
+        const sessionId = findOpenSession(current)?.id ?? null;
         const base = logDraftForSession(current.logDraft, sessionId);
         return {
           ...current,
-          logDraft: setStickyForExercise(base, exerciseId, patch),
+          logDraft: setStickyForExercise(base, exerciseId, sticky),
         };
       });
     },
@@ -590,10 +637,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
   const addDraftSetRow = useCallback(
     async (exerciseId: string) => {
       await update((current) => {
-        const sessionId =
-          [...current.sessions]
-            .reverse()
-            .find((s) => s.programId === current.program.id && !s.endedAt)?.id ?? null;
+        const sessionId = findOpenSession(current)?.id ?? null;
         const base = logDraftForSession(current.logDraft, sessionId);
         return {
           ...current,
@@ -643,15 +687,13 @@ export function GymProvider({ children }: { children: ReactNode }) {
 
   const setExerciseNote = useCallback(
     async (programExerciseId: string, text: string, date?: string) => {
-      const current = state;
+      const current = stateRef.current;
       if (!current) throw new Error('Not ready');
       if (!current.program.locked) {
         throw new Error('Lock the program before logging');
       }
       const trimmed = text.trim();
-      let session = [...current.sessions]
-        .reverse()
-        .find((item) => item.programId === current.program.id && !item.endedAt);
+      let session = findOpenSession(current);
       if (!session && !trimmed) return;
       const sessions = [...current.sessions];
       if (!session) {
@@ -674,19 +716,22 @@ export function GymProvider({ children }: { children: ReactNode }) {
         ),
       });
     },
-    [persist, state],
+    [persist],
   );
 
   const exportBackup = useCallback(async () => {
-    const current = state;
+    const current = stateRef.current;
     if (!current) throw new Error('Not ready');
-    const next: GymState = {
+    const prefs = resetBackupSchedule(current.prefs, loggedSessionCount(current.setEntries));
+    return JSON.stringify(serializeBackup({ ...current, prefs }), null, 2);
+  }, []);
+
+  const markBackedUp = useCallback(async () => {
+    await update((current) => ({
       ...current,
       prefs: resetBackupSchedule(current.prefs, loggedSessionCount(current.setEntries)),
-    };
-    await persist(next);
-    return JSON.stringify(serializeBackup(next), null, 2);
-  }, [persist, state]);
+    }));
+  }, [update]);
 
   const importBackup = useCallback(
     async (raw: unknown) => {
@@ -706,7 +751,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
   const setBackupPrefs = useCallback(
     async (
       patch: Partial<
-        Pick<BackupPrefs, 'remindEnabled' | 'everyDays' | 'afterSessions' | 'restSeconds'>
+        Pick<BackupPrefs, 'remindEnabled' | 'everyDays' | 'afterSessions' | 'restSeconds' | 'restAlert'>
       >,
     ) => {
       await update((current) => ({
@@ -723,6 +768,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
           ...(patch.restSeconds !== undefined
             ? { restSeconds: normalizeRestSeconds(patch.restSeconds) }
             : {}),
+          ...(patch.restAlert !== undefined ? { restAlert: patch.restAlert } : {}),
         },
       }));
     },
@@ -733,6 +779,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       error,
+      saveError,
       state,
       heaviest,
       openSession,
@@ -750,6 +797,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       startSession,
       setSessionDate,
       endSession,
+      deleteSession,
       logSet,
       setExerciseNote,
       removeSet,
@@ -760,6 +808,7 @@ export function GymProvider({ children }: { children: ReactNode }) {
       setRestTimerDraft,
       bumpRestTimer,
       exportBackup,
+      markBackedUp,
       importBackup,
       backupDue,
       dismissBackupNudge,
@@ -772,8 +821,11 @@ export function GymProvider({ children }: { children: ReactNode }) {
       backupDue,
       dismissBackupNudge,
       endSession,
+      deleteSession,
       error,
+      saveError,
       exportBackup,
+      markBackedUp,
       heaviest,
       importBackup,
       lockProgram,

@@ -1,11 +1,4 @@
-import {
-  DEFAULT_REST_SECONDS,
-  formatRestClock,
-  formatRestPresetLabel,
-  REST_PRESETS,
-  restSecondsLeft,
-  type RestPreset,
-} from './restTimer';
+import { restSecondsLeft, type RestPreset } from './restTimer';
 
 export type ActiveRestTimer = {
   endsAtMs: number;
@@ -49,5 +42,3 @@ export function restartRestTimer(
     endsAtMs: nowMs + presetSeconds * 1000,
   };
 }
-
-export { DEFAULT_REST_SECONDS, formatRestClock, formatRestPresetLabel, REST_PRESETS, restSecondsLeft };

@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "preview": "vite preview",
+    "check:ui": "node scripts/ui-check.mjs",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {

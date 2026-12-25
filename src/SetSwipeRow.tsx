@@ -159,7 +159,7 @@ export function SetSwipeRow({
         </div>
       )}
       <div
-        className="set-swipe-content set-trow done"
+        className="set-swipe-content set-row"
         style={{
           transform:
             displayOffset > 0 ? `translate3d(${-displayOffset}px, 0, 0)` : undefined,

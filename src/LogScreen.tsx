@@ -1,371 +1,51 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatDateKey, formatDateKeyCompact, isDateKey, todayLocalDateKey } from './dates';
+import { useEffect, useMemo, useState } from 'react';
+import { formatDateKey, isDateKey, todayLocalDateKey } from './dates';
+import { ExerciseCard } from './ExerciseCard';
 import { noteText } from './exerciseNotes';
-import {
-  currentRowDraftValues,
-  stepStickyReps,
-  stepStickyWeight,
-} from './logControls';
-import {
-  defaultRowValues,
-  emptyLogDraft,
-  rowCountForExercise,
-  stickyForExercise,
-} from './logDraft';
-import { lastSessionSets, type LastSessionSnapshot } from './lastSession';
-import {
-  formatLastSetsCompact,
-  formatPrBadge,
-  progressionBadge,
-} from './progression';
+import { emptyLogDraft, rowCountForExercise, stickyForExercise } from './logDraft';
+import { primeRestSound } from './restAlert';
+import { formatMinutes, SessionSummary } from './SessionSummary';
+import { Sheet } from './Sheet';
 import { exercisesFor, sortedCategories, useGym } from './store';
-import { SetSwipeRow } from './SetSwipeRow';
-import { UndoToast } from './UndoToast';
-import type { ProgramExercise, SetEntry } from './types';
+import { useSetDeletion } from './UndoToast';
+import {
+  inLogOrder,
+  isStaleSession,
+  isToday,
+  lastTimeForExercise,
+  liftHistories,
+  liftKey,
+  newBestsBySession,
+  sessionEndTime,
+  sessionStats,
+  suggestedCategoryId,
+} from './workout';
+import type { ProgramExercise, Session, SetEntry } from './types';
 
-function sessionMinutes(startedAt: string): number {
-  const start = Date.parse(startedAt);
-  if (Number.isNaN(start)) return 0;
-  return Math.max(0, Math.floor((Date.now() - start) / 60_000));
-}
+/** Sets to plan for a lift that has never been logged. */
+const FIRST_TIME_SETS = 3;
+const FIRST_TIME_REPS = 8;
 
-function LogExerciseCard({
-  exercise,
-  sessionSets,
-  lastSnapshot,
-  note,
-  locked,
-  sticky,
-  rowCount,
-  editingSetId,
-  onEditSet,
-  onCloseEdit,
-  onLog,
-  onDeleteSetWithUndo,
-  onUpdateSet,
-  openSwipeSetId,
-  onOpenSwipeSet,
-  onCloseSwipeSet,
-  onSaveNote,
-  onStickyChange,
-  onAddRow,
-  heaviestLabel,
-  progressionLabel,
-  progressionKind,
+export function LogScreen({
+  categoryId,
+  onSelectCategory,
+  onNeedProgram,
 }: {
-  exercise: ProgramExercise;
-  sessionSets: SetEntry[];
-  lastSnapshot: LastSessionSnapshot | null;
-  note: string;
-  locked: boolean;
-  sticky: { weight: number; reps: number };
-  rowCount: number;
-  editingSetId: string | null;
-  onEditSet: (id: string) => void;
-  onCloseEdit: () => void;
-  onLog: (weight: number, reps: number) => Promise<void>;
-  onDeleteSetWithUndo: (entry: SetEntry) => Promise<void>;
-  onUpdateSet: (id: string, patch: { weight?: number; reps?: number }) => Promise<void>;
-  openSwipeSetId: string | null;
-  onOpenSwipeSet: (id: string) => void;
-  onCloseSwipeSet: () => void;
-  onSaveNote: (text: string) => Promise<void>;
-  onStickyChange: (patch: Partial<{ weight: number; reps: number }>) => void;
-  onAddRow: () => void;
-  heaviestLabel: string | null;
-  progressionLabel: string | null;
-  progressionKind: 'earn-weight' | 'add-reps' | 'match' | null;
+  /** Day picked by the user; null follows the program rotation. */
+  categoryId: string | null;
+  onSelectCategory: (id: string | null) => void;
+  onNeedProgram: () => void;
 }) {
-  const lastSets = lastSnapshot?.sets ?? [];
-  const [noteOpen, setNoteOpen] = useState(Boolean(note.trim()));
-  const [draftNote, setDraftNote] = useState(note);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const focusedNote = useRef(false);
-  const [draftSticky, setDraftSticky] = useState(sticky);
-
-  useEffect(() => {
-    if (!focusedNote.current) setDraftNote(note);
-    if (note.trim()) setNoteOpen(true);
-  }, [note]);
-
-  useEffect(() => {
-    setDraftSticky(sticky);
-  }, [sticky.weight, sticky.reps]);
-
-  const currentRowIndex = sessionSets.length;
-  const activeExercise = currentRowIndex < rowCount;
-
-  async function logRow(weight: number, reps: number) {
-    if (!locked || busy) return;
-    if (weight < 0 || reps <= 0) {
-      setError('Set weight and reps');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await onLog(weight, reps);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not log');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function stepWeight(delta: number) {
-    const weight = stepStickyWeight(draftSticky.weight, delta);
-    setDraftSticky((prev) => ({ ...prev, weight }));
-    onStickyChange({ weight });
-  }
-
-  function stepReps(delta: number) {
-    const reps = stepStickyReps(draftSticky.reps, delta);
-    setDraftSticky((prev) => ({ ...prev, reps }));
-    onStickyChange({ reps });
-  }
-
-  const lastHeader = lastSnapshot
-    ? `Last (${formatDateKeyCompact(lastSnapshot.date)})`
-    : 'Last';
-
-  return (
-    <article className={`card exercise hybrid-card${activeExercise ? ' active-card' : ''}`}>
-      <div className="hybrid-card-head">
-        <div>
-          <h3>{exercise.name}</h3>
-          {lastSnapshot && lastSets.length > 0 && (
-            <p className="last-sets-line">
-              Last ({formatDateKeyCompact(lastSnapshot.date)}): {formatLastSetsCompact(lastSets)}
-            </p>
-          )}
-        </div>
-        <div className="hybrid-badges">
-          {heaviestLabel && <span className="pr-pill">{heaviestLabel}</span>}
-          {progressionLabel && (
-            <span
-              className={
-                progressionKind === 'earn-weight' ? 'prog-pill earn' : 'prog-pill'
-              }
-            >
-              {progressionKind === 'earn-weight' ? '🏋️ ' : ''}
-              {progressionLabel}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {noteOpen ? (
-        <div className="note-chip">
-          <textarea
-            className="exercise-note inline-note"
-            rows={1}
-            value={draftNote}
-            placeholder="Note"
-            aria-label={`${exercise.name} notes`}
-            disabled={!locked || busy}
-            onFocus={() => {
-              focusedNote.current = true;
-            }}
-            onChange={(event) => setDraftNote(event.target.value)}
-            onBlur={() => {
-              focusedNote.current = false;
-              if (draftNote.trim() === note.trim()) return;
-              void onSaveNote(draftNote).catch((err: unknown) => {
-                setError(err instanceof Error ? err.message : 'Could not save note');
-              });
-            }}
-          />
-          <button type="button" className="note-edit-btn" onClick={() => setNoteOpen(true)}>
-            Edit
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="note-add-chip" onClick={() => setNoteOpen(true)}>
-          + Note
-        </button>
-      )}
-
-      <div className="set-table">
-        <div className="set-thead">
-          <span>Set</span>
-          <span>{lastHeader}</span>
-          <span className="center-col">kg</span>
-          <span className="center-col">Reps</span>
-          <span className="end-col">Log</span>
-        </div>
-        {Array.from({ length: rowCount }, (_, rowIndex) => {
-          const logged = sessionSets[rowIndex] ?? null;
-          const isDone = Boolean(logged);
-          const isCurrent = !isDone && rowIndex === currentRowIndex;
-          const rowVals = isCurrent
-            ? currentRowDraftValues(rowIndex, lastSets, draftSticky)
-            : defaultRowValues(rowIndex, lastSets, draftSticky);
-          const displayWeight = isDone ? logged!.weight : rowVals.weight;
-          const displayReps = isDone ? logged!.reps : rowVals.reps;
-          const lastCol = rowVals.lastLabel ?? '—';
-
-          if (isDone && editingSetId === logged!.id) {
-            return (
-              <div key={logged!.id} className="set-trow editing">
-                <span className="set-num">{rowIndex + 1}</span>
-                <span className="set-last">{lastCol}</span>
-                <input
-                  className="set-val-input"
-                  inputMode="decimal"
-                  value={displayWeight}
-                  aria-label="Edit weight"
-                  onChange={(event) => {
-                    const w = Number(event.target.value);
-                    if (Number.isFinite(w)) void onUpdateSet(logged!.id, { weight: w });
-                  }}
-                />
-                <input
-                  className="set-val-input"
-                  inputMode="numeric"
-                  value={displayReps}
-                  aria-label="Edit reps"
-                  onChange={(event) => {
-                    const r = Number(event.target.value);
-                    if (Number.isFinite(r)) void onUpdateSet(logged!.id, { reps: r });
-                  }}
-                />
-                <div className="set-edit-actions">
-                  <button
-                    type="button"
-                    className="btn ghost set-edit-btn"
-                    onClick={() => {
-                      onCloseEdit();
-                    }}
-                  >
-                    Undo
-                  </button>
-                  <button
-                    type="button"
-                    className="btn danger set-edit-btn"
-                    onClick={() => {
-                      void onDeleteSetWithUndo(logged!).then(() => onCloseEdit());
-                    }}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            );
-          }
-
-          if (isDone) {
-            return (
-              <SetSwipeRow
-                key={logged!.id}
-                setId={logged!.id}
-                enabled={locked && !busy}
-                isOpen={openSwipeSetId === logged!.id}
-                onOpen={() => onOpenSwipeSet(logged!.id)}
-                onClose={onCloseSwipeSet}
-                onDelete={() => void onDeleteSetWithUndo(logged!)}
-              >
-                <span className="set-num">{rowIndex + 1}</span>
-                <span className="set-last">{lastCol}</span>
-                <span className="set-val">{displayWeight}</span>
-                <span className="set-val">{displayReps}</span>
-                <button
-                  type="button"
-                  className="set-chk on"
-                  aria-label={`Edit set ${rowIndex + 1}`}
-                  onClick={() => onEditSet(logged!.id)}
-                >
-                  ✓
-                </button>
-              </SetSwipeRow>
-            );
-          }
-
-          return (
-            <div
-              key={`row-${rowIndex}`}
-              className={`set-trow${isCurrent ? ' current' : ''}`}
-            >
-              <span className={`set-num${isCurrent ? ' active' : ''}`}>{rowIndex + 1}</span>
-              <span className="set-last">{lastCol}</span>
-              <span className="set-val">{displayWeight}</span>
-              <span className="set-val">{displayReps}</span>
-              <button
-                type="button"
-                className={isCurrent ? 'set-chk ready' : 'set-chk idle'}
-                disabled={!locked || busy || !isCurrent}
-                aria-label={`Log set ${rowIndex + 1}`}
-                onClick={() => void logRow(displayWeight, displayReps)}
-              >
-                ✓
-              </button>
-            </div>
-          );
-        })}
-      </div>
-
-      {activeExercise && (
-        <div className="set-steppers">
-          <div className="step-group">
-            <span className="step-lbl">kg</span>
-            <button type="button" className="step-btn" onClick={() => stepWeight(-2.5)}>
-              −2.5
-            </button>
-            <button type="button" className="step-btn hi" onClick={() => stepWeight(2.5)}>
-              +2.5
-            </button>
-            <button type="button" className="step-btn" onClick={() => stepWeight(5)}>
-              +5
-            </button>
-          </div>
-          <div className="step-group">
-            <span className="step-lbl">Reps</span>
-            <button type="button" className="step-btn" onClick={() => stepReps(-1)}>
-              −1
-            </button>
-            <button type="button" className="step-btn hi" onClick={() => stepReps(1)}>
-              +1
-            </button>
-            <button type="button" className="step-btn" onClick={onAddRow}>
-              +Set
-            </button>
-          </div>
-        </div>
-      )}
-
-      {error && <p className="form-error">{error}</p>}
-    </article>
-  );
-}
-
-export function LogScreen({ onNeedProgram }: { onNeedProgram: () => void }) {
-  const {
-    state,
-    openSession,
-    heaviest,
-    startSession,
-    setSessionDate,
-    endSession,
-    logSet,
-    removeSet,
-    restoreSet,
-    updateSet,
-    setExerciseNote,
-    setStickyDraft,
-    addDraftSetRow,
-  } = useGym();
-  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const { state, openSession, startSession, setSessionDate } = useGym();
   const [draftDate, setDraftDate] = useState(todayLocalDateKey);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [dateOpen, setDateOpen] = useState(false);
-  const [editingSet, setEditingSet] = useState<{ exerciseId: string; setId: string } | null>(
-    null,
-  );
-  const [openSwipeSetId, setOpenSwipeSetId] = useState<string | null>(null);
-  const [undoEntry, setUndoEntry] = useState<SetEntry | null>(null);
-  const dateInputRef = useRef<HTMLInputElement>(null);
+  const [finishing, setFinishing] = useState(false);
+  const [keptSessionId, setKeptSessionId] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const { deleteSet, undoToast } = useSetDeletion();
   const [, tick] = useState(0);
 
+  // Keeps the elapsed time and the unfinished-workout check current.
   useEffect(() => {
     if (!openSession) return;
     const id = window.setInterval(() => tick((n) => n + 1), 30_000);
@@ -373,87 +53,73 @@ export function LogScreen({ onNeedProgram }: { onNeedProgram: () => void }) {
   }, [openSession?.id]);
 
   useEffect(() => {
-    if (dateOpen) dateInputRef.current?.showPicker?.();
-  }, [dateOpen]);
+    if (!saved) return;
+    const id = window.setTimeout(() => setSaved(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [saved]);
 
-  useEffect(() => {
-    function onDocumentPointerDown(event: PointerEvent) {
-      if (!(event.target instanceof Element)) return;
-      if (event.target.closest('.set-swipe-row, .undo-toast')) return;
-      setOpenSwipeSetId(null);
-    }
-    document.addEventListener('pointerdown', onDocumentPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-  }, []);
-
-  async function deleteSetWithUndo(entry: SetEntry) {
-    setOpenSwipeSetId(null);
-    if (editingSet?.setId === entry.id) setEditingSet(null);
-    await removeSet(entry.id);
-    setUndoEntry(entry);
-  }
-
-  const categories = state ? sortedCategories(state) : [];
-  const activeId = categoryId && categories.some((cat) => cat.id === categoryId)
-    ? categoryId
-    : categories[0]?.id ?? null;
-  const exercises = state && activeId ? exercisesFor(state, activeId) : [];
-  const sessionSets = useMemo(() => {
-    if (!state || !openSession) return [];
-    return state.setEntries
-      .filter((set) => set.sessionId === openSession.id)
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
-  }, [openSession, state]);
-
-  const lastByExercise = useMemo(() => {
-    const map = new Map<string, LastSessionSnapshot>();
-    if (!state) return map;
-    for (const exercise of state.programExercises) {
-      if (exercise.retired) continue;
-      const snap = lastSessionSets(
-        exercise.id,
-        state.sessions,
-        state.setEntries,
-        openSession?.id,
-      );
-      if (snap) map.set(exercise.id, snap);
-    }
-    return map;
-  }, [openSession?.id, state]);
+  const sessionSets = useMemo(
+    () =>
+      state && openSession
+        ? state.setEntries.filter((set) => set.sessionId === openSession.id).sort(inLogOrder)
+        : [],
+    [openSession, state],
+  );
+  const suggested = useMemo(
+    () => (state ? suggestedCategoryId(state, openSession) : null),
+    [openSession, state],
+  );
 
   if (!state) return null;
 
-  const locked = state.program.locked;
+  if (!state.program.locked) {
+    return (
+      <section className="screen empty">
+        <h1>Lock your program to start</h1>
+        <p className="muted">
+          Logging uses your weekly program. Check the days and exercises, then lock it so nothing
+          moves while you train.
+        </p>
+        <button className="btn primary" type="button" onClick={onNeedProgram}>
+          Open program
+        </button>
+      </section>
+    );
+  }
+
+  const categories = sortedCategories(state);
+  const activeId = categories.some((cat) => cat.id === categoryId) ? categoryId : suggested;
   const selectedDate = openSession?.date ?? draftDate;
-  const logDraft = state.logDraft;
-  const durationLabel = openSession ? `${sessionMinutes(openSession.startedAt)}m` : null;
+  const stale =
+    openSession !== null &&
+    openSession.id !== keptSessionId &&
+    isStaleSession(openSession, state.setEntries);
+  const elapsed = openSession
+    ? Math.max(0, Math.floor((Date.now() - Date.parse(openSession.startedAt)) / 60_000))
+    : null;
+  const trainedIds = new Set(sessionSets.map((set) => set.programExerciseId));
 
   async function onDateChange(next: string) {
     if (!isDateKey(next)) return;
     setActionError(null);
-    setDateOpen(false);
-    if (openSession) {
-      try {
-        await setSessionDate(next);
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Could not change date');
-      }
-    } else {
+    if (!openSession) {
       setDraftDate(next);
+      return;
+    }
+    try {
+      await setSessionDate(next);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not change the date');
     }
   }
 
-  async function onStartOrEnd() {
+  async function onStart() {
     setActionError(null);
     try {
-      if (openSession) {
-        await endSession();
-        setDraftDate(todayLocalDateKey());
-      } else {
-        await startSession(selectedDate);
-      }
+      await startSession(selectedDate);
+      if (activeId) onSelectCategory(activeId);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not update session');
+      setActionError(err instanceof Error ? err.message : 'Could not start the workout');
     }
   }
 
@@ -461,138 +127,280 @@ export function LogScreen({ onNeedProgram }: { onNeedProgram: () => void }) {
     <section className="screen log-screen">
       <header className="log-header">
         <div className="log-header-row">
-          <div className="log-title-wrap">
-            <h2 className="log-program-title">{state.program.title}</h2>
-            {locked && <span className="log-lock-badge">🔒 Locked</span>}
-          </div>
-          <div className="log-header-actions">
-            {locked && (
-              <>
-                <button
-                  type="button"
-                  className="log-date-pill"
-                  onClick={() => setDateOpen(true)}
-                >
-                  {formatDateKey(selectedDate, { weekday: 'short', day: 'numeric', month: 'short' })}
-                  {durationLabel ? ` · ${durationLabel}` : ''}
-                </button>
-                <input
-                  ref={dateInputRef}
-                  type="date"
-                  className="visually-hidden-date"
-                  value={selectedDate}
-                  tabIndex={-1}
-                  aria-hidden={!dateOpen}
-                  onChange={(event) => void onDateChange(event.target.value)}
-                  onBlur={() => setDateOpen(false)}
-                />
-              </>
-            )}
-            {locked && (
-              <button className="btn primary log-end-btn" type="button" onClick={() => void onStartOrEnd()}>
-                {openSession ? 'End' : 'Start'}
-              </button>
-            )}
-          </div>
+          <label className="date-pill">
+            <span className="date-pill-day">
+              {isToday(selectedDate)
+                ? 'Today'
+                : formatDateKey(selectedDate, { weekday: 'short', day: 'numeric', month: 'short' })}
+            </span>
+            <span className="date-pill-sub">
+              {elapsed === null || stale ? 'Change date' : formatMinutes(elapsed)}
+            </span>
+            <input
+              type="date"
+              aria-label="Workout date"
+              value={selectedDate}
+              onClick={(event) => {
+                try {
+                  event.currentTarget.showPicker?.();
+                } catch {
+                  // Safari opens its own picker on tap.
+                }
+              }}
+              onChange={(event) => void onDateChange(event.target.value)}
+            />
+          </label>
+          {openSession ? (
+            <button className="btn finish-btn" type="button" onClick={() => setFinishing(true)}>
+              Finish
+            </button>
+          ) : (
+            <button className="btn primary" type="button" onClick={() => void onStart()}>
+              Start workout
+            </button>
+          )}
         </div>
-        {locked && (
-          <div className="split-rail" role="tablist" aria-label="Day">
-            {categories.map((cat) => (
+        <div className="day-tabs" role="tablist" aria-label="Program day">
+          {categories.map((cat) => {
+            const lifts = exercisesFor(state, cat.id);
+            const trained = lifts.filter((ex) => trainedIds.has(ex.id)).length;
+            return (
               <button
                 key={cat.id}
                 type="button"
                 role="tab"
                 aria-selected={cat.id === activeId}
-                className={cat.id === activeId ? 'split-tab on' : 'split-tab'}
-                onClick={() => setCategoryId(cat.id)}
+                onClick={() => onSelectCategory(cat.id)}
               >
                 {cat.name}
-                <span className="split-count">
-                  {exercisesFor(state, cat.id).length}
-                </span>
+                {trained > 0 && (
+                  <small>
+                    {trained}/{lifts.length}
+                  </small>
+                )}
               </button>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </header>
 
-      {!locked && (
+      {stale && openSession && (
         <div className="banner">
-          <p>Lock your weekly program before logging sets.</p>
-          <button className="btn primary" type="button" onClick={onNeedProgram}>
-            Open program
-          </button>
+          <p>
+            Your{' '}
+            {formatDateKey(openSession.date, { weekday: 'long', day: 'numeric', month: 'short' })}{' '}
+            workout is still open. New sets will be added to it.
+          </p>
+          <div className="btn-pair">
+            <button className="btn primary" type="button" onClick={() => setFinishing(true)}>
+              Finish it
+            </button>
+            <button
+              className="btn ghost"
+              type="button"
+              onClick={() => setKeptSessionId(openSession.id)}
+            >
+              Keep it open
+            </button>
+          </div>
         </div>
       )}
 
       {actionError && <p className="form-error">{actionError}</p>}
 
-      <div className="stack log-stack">
-        {exercises.map((exercise) => {
-          const sets = sessionSets.filter((set) => set.programExerciseId === exercise.id);
-          const lastSnap = lastByExercise.get(exercise.id) ?? null;
-          const lastSets = lastSnap?.sets ?? [];
-          const fallbackWeight = lastSets[0]?.weight ?? 0;
-          const fallbackReps = lastSets[0]?.reps ?? 8;
-          const sticky = stickyForExercise(
-            logDraft ?? { sessionId: null, stickyByExercise: {}, extraSetRows: {}, restTimer: null },
-            exercise.id,
-            fallbackWeight,
-            fallbackReps,
-          );
-          const prog = progressionBadge(lastSets);
-          const best = heaviest.get(exercise.id);
+      {activeId && (
+        <DayExercises
+          key={activeId}
+          categoryId={activeId}
+          sessionSets={sessionSets}
+          selectedDate={selectedDate}
+          onLogged={() => onSelectCategory(activeId)}
+          onDeleteSet={deleteSet}
+        />
+      )}
 
-          return (
-            <LogExerciseCard
-              key={exercise.id}
-              exercise={exercise}
-              sessionSets={sets}
-              lastSnapshot={lastSnap}
-              note={noteText(state.exerciseNotes, openSession?.id, exercise.id)}
-              locked={locked}
-              sticky={sticky}
-              rowCount={rowCountForExercise(
-                logDraft ?? emptyLogDraft(),
-                exercise.id,
-                lastSets.length,
-                sets.length,
-              )}
-              editingSetId={
-                editingSet?.exerciseId === exercise.id ? editingSet.setId : null
-              }
-              onEditSet={(setId) => setEditingSet({ exerciseId: exercise.id, setId })}
-              onCloseEdit={() => setEditingSet(null)}
-              onLog={(weight, reps) => logSet(exercise.id, weight, reps, selectedDate)}
-              onDeleteSetWithUndo={deleteSetWithUndo}
-              onUpdateSet={updateSet}
-              openSwipeSetId={openSwipeSetId}
-              onOpenSwipeSet={(setId) => setOpenSwipeSetId(setId)}
-              onCloseSwipeSet={() => setOpenSwipeSetId(null)}
-              onSaveNote={(text) => setExerciseNote(exercise.id, text, selectedDate)}
-              onStickyChange={(patch) => void setStickyDraft(exercise.id, patch)}
-              onAddRow={() => void addDraftSetRow(exercise.id)}
-              heaviestLabel={formatPrBadge(best ?? null)}
-              progressionLabel={prog?.label ?? null}
-              progressionKind={prog?.kind ?? null}
-            />
-          );
-        })}
-        {exercises.length === 0 && locked && <p className="muted">No exercises on this day.</p>}
-      </div>
+      {undoToast}
+      {saved && !undoToast && (
+        <div className="toast" role="status">
+          <span>Workout saved to History</span>
+        </div>
+      )}
 
-      {undoEntry && (
-        <UndoToast
-          message="Set deleted"
-          hasRestDock={Boolean(state.logDraft?.restTimer)}
-          onUndo={() => {
-            const entry = undoEntry;
-            setUndoEntry(null);
-            void restoreSet(entry);
+      {finishing && openSession && (
+        <FinishSheet
+          session={openSession}
+          onClose={() => setFinishing(false)}
+          onFinished={(kept) => {
+            setFinishing(false);
+            setSaved(kept);
+            setDraftDate(todayLocalDateKey());
+            onSelectCategory(null);
           }}
-          onDismiss={() => setUndoEntry(null)}
         />
       )}
     </section>
+  );
+}
+
+function DayExercises({
+  categoryId,
+  sessionSets,
+  selectedDate,
+  onLogged,
+  onDeleteSet,
+}: {
+  categoryId: string;
+  sessionSets: SetEntry[];
+  selectedDate: string;
+  onLogged: () => void;
+  onDeleteSet: (entry: SetEntry) => void;
+}) {
+  const { state, openSession, heaviest, logSet, setExerciseNote, setStickyDraft, addDraftSetRow } =
+    useGym();
+
+  const exercises = state ? exercisesFor(state, categoryId) : [];
+  const lastTimes = useMemo(
+    () =>
+      new Map(
+        (state ? exercisesFor(state, categoryId) : []).map((ex) => [
+          ex.id,
+          state ? lastTimeForExercise(state, ex.id, openSession?.id) : null,
+        ]),
+      ),
+    [categoryId, openSession?.id, state],
+  );
+
+  const newBests = useMemo(
+    () =>
+      state && openSession
+        ? (newBestsBySession(liftHistories(state)).get(openSession.id) ?? [])
+        : [],
+    [openSession, state],
+  );
+
+  function newBestSetId(exercise: ProgramExercise, sets: SetEntry[]): string | null {
+    const best = newBests.find((item) => liftKey(item.name) === liftKey(exercise.name))?.best;
+    if (!best) return null;
+    return sets.find((set) => set.weight === best.weight && set.reps === best.reps)?.id ?? null;
+  }
+
+  function progress(exercise: ProgramExercise) {
+    const sets = sessionSets.filter((set) => set.programExerciseId === exercise.id);
+    const planned = lastTimes.get(exercise.id)?.sets.length ?? FIRST_TIME_SETS;
+    const rowCount = rowCountForExercise(
+      state?.logDraft ?? emptyLogDraft(),
+      exercise.id,
+      planned,
+      sets.length,
+    );
+    return { sets, rowCount, complete: sets.length >= rowCount };
+  }
+
+  const [openId, setOpenId] = useState<string | null>(
+    () => exercises.find((ex) => !progress(ex).complete)?.id ?? null,
+  );
+
+  if (!state) return null;
+  if (exercises.length === 0) return <p className="muted">No exercises on this day.</p>;
+
+  return (
+    <div className="stack">
+      {exercises.map((exercise, index) => {
+        const { sets, rowCount } = progress(exercise);
+        const lastTime = lastTimes.get(exercise.id) ?? null;
+        // Prefer what comes after this exercise, then anything skipped earlier.
+        const upNext = [...exercises.slice(index + 1), ...exercises.slice(0, index)].find(
+          (ex) => !progress(ex).complete,
+        );
+        const lastSet = lastTime?.sets[0];
+        const startFrom = sets[sets.length - 1] ?? lastSet;
+
+        return (
+          <ExerciseCard
+            key={exercise.id}
+            exercise={exercise}
+            open={openId === exercise.id}
+            onToggle={() => setOpenId(openId === exercise.id ? null : exercise.id)}
+            sets={sets}
+            rowCount={rowCount}
+            lastTime={lastTime}
+            best={heaviest.get(exercise.id) ?? null}
+            newBestSetId={newBestSetId(exercise, sets)}
+            next={stickyForExercise(
+              state.logDraft ?? emptyLogDraft(),
+              exercise.id,
+              startFrom?.weight ?? 0,
+              startFrom?.reps ?? FIRST_TIME_REPS,
+            )}
+            note={noteText(state.exerciseNotes, openSession?.id, exercise.id)}
+            lastNote={
+              lastSet
+                ? noteText(state.exerciseNotes, lastSet.sessionId, lastSet.programExerciseId)
+                : ''
+            }
+            upNext={upNext?.name ?? null}
+            onNextChange={(values) =>
+              void setStickyDraft(exercise.id, values).catch(() => undefined)
+            }
+            onLog={async (weight, reps) => {
+              if (state.prefs.restAlert) primeRestSound();
+              onLogged();
+              await logSet(exercise.id, weight, reps, selectedDate);
+            }}
+            onDeleteSet={onDeleteSet}
+            onAddRow={() => void addDraftSetRow(exercise.id).catch(() => undefined)}
+            onSaveNote={(text) => setExerciseNote(exercise.id, text, selectedDate)}
+            onGoToNext={() => setOpenId(upNext?.id ?? null)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function FinishSheet({
+  session,
+  onClose,
+  onFinished,
+}: {
+  session: Session;
+  onClose: () => void;
+  onFinished: (kept: boolean) => void;
+}) {
+  const { state, endSession } = useGym();
+  const [error, setError] = useState<string | null>(null);
+  if (!state) return null;
+
+  const stats = sessionStats(session, state.setEntries, sessionEndTime(session, state.setEntries));
+  const hasNotes = state.exerciseNotes.some((note) => note.sessionId === session.id);
+  const empty = stats.sets === 0 && !hasNotes;
+  const bests = newBestsBySession(liftHistories(state)).get(session.id) ?? [];
+
+  async function finish() {
+    try {
+      await endSession();
+      onFinished(!empty);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not finish the workout');
+    }
+  }
+
+  return (
+    <Sheet title={empty ? 'Nothing logged yet' : 'Finish workout?'} onClose={onClose}>
+      {empty ? (
+        <p className="muted">This workout has no sets, so it won’t be saved.</p>
+      ) : (
+        <SessionSummary stats={stats} bests={bests} />
+      )}
+      {error && <p className="form-error">{error}</p>}
+      <div className="btn-col">
+        <button className="btn primary" type="button" onClick={() => void finish()}>
+          {empty ? 'Discard workout' : 'Finish workout'}
+        </button>
+        <button className="btn ghost" type="button" onClick={onClose}>
+          Keep going
+        </button>
+      </div>
+    </Sheet>
   );
 }

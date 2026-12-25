@@ -1,4 +1,4 @@
-import type { LogDraft, SetEntry } from './types';
+import type { LogDraft } from './types';
 
 export const emptyLogDraft = (): LogDraft => ({
   sessionId: null,
@@ -7,10 +7,14 @@ export const emptyLogDraft = (): LogDraft => ({
   restTimer: null,
 });
 
-/** Reset draft when the open session changes; keep structure for a new session. */
+/**
+ * Reset the draft when the open session changes. Values set up before the first
+ * set carry into the session that set starts.
+ */
 export function logDraftForSession(current: LogDraft | undefined, sessionId: string | null): LogDraft {
   const base = current ?? emptyLogDraft();
   if (sessionId === base.sessionId) return base;
+  if (base.sessionId === null) return { ...base, sessionId };
   return {
     sessionId,
     stickyByExercise: {},
@@ -26,24 +30,21 @@ export function stickyForExercise(
   fallbackReps: number,
 ): { weight: number; reps: number } {
   const saved = draft.stickyByExercise[exerciseId];
-  if (saved) return saved;
+  // Older versions could store 0 reps, which can never be logged.
+  if (saved && saved.reps > 0) return saved;
   return { weight: fallbackWeight, reps: fallbackReps };
 }
 
 export function setStickyForExercise(
   draft: LogDraft,
   exerciseId: string,
-  patch: Partial<{ weight: number; reps: number }>,
+  sticky: { weight: number; reps: number },
 ): LogDraft {
-  const prev = stickyForExercise(draft, exerciseId, 0, 0);
   return {
     ...draft,
     stickyByExercise: {
       ...draft.stickyByExercise,
-      [exerciseId]: {
-        weight: patch.weight ?? prev.weight,
-        reps: patch.reps ?? prev.reps,
-      },
+      [exerciseId]: sticky,
     },
   };
 }
@@ -51,12 +52,11 @@ export function setStickyForExercise(
 export function rowCountForExercise(
   draft: LogDraft,
   exerciseId: string,
-  lastSessionSetCount: number,
+  plannedSets: number,
   loggedCount: number,
 ): number {
   const extra = draft.extraSetRows[exerciseId] ?? 0;
-  const fromLast = Math.max(lastSessionSetCount, 1);
-  return Math.max(fromLast + extra, loggedCount, 1);
+  return Math.max(plannedSets + extra, loggedCount, 1);
 }
 
 export function addExtraSetRow(draft: LogDraft, exerciseId: string): LogDraft {
@@ -64,21 +64,5 @@ export function addExtraSetRow(draft: LogDraft, exerciseId: string): LogDraft {
   return {
     ...draft,
     extraSetRows: { ...draft.extraSetRows, [exerciseId]: extra },
-  };
-}
-
-export function defaultRowValues(
-  rowIndex: number,
-  lastSets: SetEntry[],
-  sticky: { weight: number; reps: number },
-): { weight: number; reps: number; lastLabel: string | null } {
-  const last = lastSets[rowIndex] ?? null;
-  const targetReps = last?.reps ?? sticky.reps;
-  const weight = sticky.weight > 0 ? sticky.weight : (last?.weight ?? 0);
-  const reps = targetReps > 0 ? targetReps : sticky.reps;
-  return {
-    weight,
-    reps,
-    lastLabel: last ? `${last.weight} kg × ${last.reps}` : null,
   };
 }

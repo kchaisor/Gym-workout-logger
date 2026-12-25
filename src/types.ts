@@ -83,6 +83,8 @@ export type BackupPrefs = {
   sessionCountAtReset: number;
   /** Preferred rest countdown after logging a set (120 / 180 / 300). */
   restSeconds: number;
+  /** Keep the screen on while resting and beep when rest is over. */
+  restAlert: boolean;
 };
 
 export type BackupPayload = {
