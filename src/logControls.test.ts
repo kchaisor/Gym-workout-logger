@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clearSetEdit,
-  currentRowDraftValues,
+  parseEntry,
   removeSetEntry,
   restoreSetEntry,
   stepStickyReps,
@@ -10,10 +9,11 @@ import {
 import type { SetEntry } from './types';
 
 describe('stepStickyWeight', () => {
-  it('steps by 2.5 and rounds to nearest 0.5', () => {
+  it('steps by 2.5', () => {
     expect(stepStickyWeight(80, 2.5)).toBe(82.5);
     expect(stepStickyWeight(82.5, 2.5)).toBe(85);
     expect(stepStickyWeight(80, -2.5)).toBe(77.5);
+    expect(stepStickyWeight(41.25, 2.5)).toBe(43.75);
   });
 
   it('does not go below zero', () => {
@@ -32,30 +32,21 @@ describe('stepStickyReps', () => {
   });
 });
 
-describe('currentRowDraftValues', () => {
-  const lastSets: SetEntry[] = [
-    {
-      id: 'a',
-      sessionId: 's',
-      programExerciseId: 'ex',
-      weight: 80,
-      reps: 8,
-      sortOrder: 0,
-      createdAt: '2026-01-01T00:00:00.000Z',
-    },
-  ];
-
-  it('uses sticky for kg and reps on the active row', () => {
-    const row = currentRowDraftValues(0, lastSets, { weight: 82.5, reps: 10 });
-    expect(row.weight).toBe(82.5);
-    expect(row.reps).toBe(10);
-    expect(row.lastLabel).toBe('80 kg × 8');
+describe('parseEntry', () => {
+  it('reads decimals with a point or a comma', () => {
+    expect(parseEntry('82.5', 'weight')).toBe(82.5);
+    expect(parseEntry('82,5', 'weight')).toBe(82.5);
+    expect(parseEntry('82.', 'weight')).toBe(82);
+    expect(parseEntry('0', 'weight')).toBe(0);
   });
-});
 
-describe('clearSetEdit (undo)', () => {
-  it('returns null so edit mode closes without deleting', () => {
-    expect(clearSetEdit()).toBeNull();
+  it('rejects blanks, text and impossible values', () => {
+    for (const raw of ['', ' ', 'abc', '-5', '1e3', '5000']) {
+      expect(parseEntry(raw, 'weight')).toBeNull();
+    }
+    for (const raw of ['', '0', '8.5', '-1']) {
+      expect(parseEntry(raw, 'reps')).toBeNull();
+    }
   });
 });
 

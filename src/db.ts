@@ -132,7 +132,16 @@ export async function loadState(): Promise<GymState> {
   return seeded;
 }
 
-export async function saveState(state: GymState): Promise<void> {
+let lastWrite: Promise<void> = Promise.resolve();
+
+/** Writes run one at a time, so an older state can never land after a newer one. */
+export function saveState(state: GymState): Promise<void> {
+  const write = lastWrite.then(() => writeState(state));
+  lastWrite = write.catch(() => undefined);
+  return write;
+}
+
+async function writeState(state: GymState): Promise<void> {
   const db = await openDb();
   try {
     const tx = db.transaction('kv', 'readwrite');

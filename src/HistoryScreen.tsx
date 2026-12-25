@@ -1,159 +1,371 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatDateKey, formatDateKeyLong } from './dates';
 import { noteText } from './exerciseNotes';
+import { BackIcon, ChevronIcon } from './icons';
 import { formatSet } from './ids';
+import { LineChart } from './LineChart';
+import { LoggedSet } from './LoggedSet';
+import { formatLastSetsCompact } from './progression';
+import { formatMinutes, SessionSummary, StatRow } from './SessionSummary';
 import { useGym } from './store';
-import type { ExerciseNote, ProgramExercise, Session, SetEntry } from './types';
+import { useSetDeletion } from './UndoToast';
+import {
+  compareSessions,
+  estimatedMax,
+  formatVolume,
+  inLogOrder,
+  liftHistories,
+  newBestsBySession,
+  sessionCategoryId,
+  sessionStats,
+  type LiftHistory,
+  type NewBest,
+} from './workout';
+import type { GymState, Session, SetEntry } from './types';
 
-type GroupedLift = {
-  id: string;
-  name: string;
-  sets: SetEntry[];
-  note: string;
-};
+type View =
+  | { kind: 'workouts' }
+  | { kind: 'lifts' }
+  | { kind: 'workout'; id: string }
+  | { kind: 'lift'; key: string };
 
-function groupSessionLifts(
-  session: Session,
-  setEntries: SetEntry[],
-  exercises: ProgramExercise[],
-  notes: ExerciseNote[],
-): GroupedLift[] {
-  const nameById = new Map(exercises.map((exercise) => [exercise.id, exercise.name]));
-  const grouped = new Map<string, SetEntry[]>();
-  const order: string[] = [];
-  const sets = setEntries
-    .filter((set) => set.sessionId === session.id)
-    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt));
-  for (const set of sets) {
-    if (!grouped.has(set.programExerciseId)) {
-      grouped.set(set.programExerciseId, []);
-      order.push(set.programExerciseId);
-    }
-    grouped.get(set.programExerciseId)?.push(set);
-  }
-  for (const note of notes) {
-    if (note.sessionId !== session.id) continue;
-    if (grouped.has(note.programExerciseId)) continue;
-    grouped.set(note.programExerciseId, []);
-    order.push(note.programExerciseId);
-  }
-  return order.map((id) => ({
-    id,
-    name: nameById.get(id) ?? 'Removed exercise',
-    sets: grouped.get(id) ?? [],
-    note: noteText(notes, session.id, id),
-  }));
-}
-
-function sessionSummary(lifts: GroupedLift[]): string {
-  const setCount = lifts.reduce((sum, lift) => sum + lift.sets.length, 0);
-  if (setCount === 0) return 'No sets';
-  const names = lifts.map((lift) => lift.name);
-  const preview = names.slice(0, 2).join(', ');
-  const extra = names.length > 2 ? ` +${names.length - 2}` : '';
-  return `${setCount} set${setCount === 1 ? '' : 's'} · ${preview}${extra}`;
+function sessionTitle(state: GymState, session: Session): string {
+  const id = sessionCategoryId(state, session.id);
+  return state.categories.find((cat) => cat.id === id)?.name ?? 'Workout';
 }
 
 export function HistoryScreen() {
   const { state } = useGym();
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [view, setView] = useState<View>({ kind: 'workouts' });
+  const top = useRef<HTMLSpanElement>(null);
+  const listScroll = useRef(0);
+  const inDetail = view.kind === 'workout' || view.kind === 'lift';
 
-  const sessions = useMemo(() => {
-    if (!state) return [];
-    return [...state.sessions]
-      .filter((session) => session.programId === state.program.id)
-      .sort((a, b) => {
-        const byDate = b.date.localeCompare(a.date);
-        if (byDate !== 0) return byDate;
-        return b.startedAt.localeCompare(a.startedAt);
-      });
-  }, [state]);
+  function openDetail(next: View) {
+    listScroll.current = top.current?.closest('.main')?.scrollTop ?? 0;
+    setView(next);
+  }
 
-  const selected = sessions.find((session) => session.id === sessionId) ?? null;
-  const lifts = state && selected
-    ? groupSessionLifts(selected, state.setEntries, state.programExercises, state.exerciseNotes)
-    : [];
+  function switchList(kind: 'workouts' | 'lifts') {
+    listScroll.current = 0;
+    setView({ kind });
+  }
+
+  // Details open at the top; going back returns to the same place in the list.
+  useLayoutEffect(() => {
+    top.current?.closest('.main')?.scrollTo(0, inDetail ? 0 : listScroll.current);
+  }, [inDetail]);
+
+  const sessions = useMemo(
+    () =>
+      state
+        ? state.sessions
+            .filter((session) => session.programId === state.program.id)
+            .sort((a, b) => compareSessions(b, a))
+        : [],
+    [state],
+  );
+  const lifts = useMemo(() => (state ? liftHistories(state) : []), [state]);
+  const bests = useMemo(() => newBestsBySession(lifts), [lifts]);
 
   if (!state) return null;
 
-  if (selected) {
-    const setCount = lifts.reduce((sum, lift) => sum + lift.sets.length, 0);
+  return (
+    <>
+      <span ref={top} />
+      {renderView(state)}
+    </>
+  );
+
+  function renderView(state: GymState) {
+    if (view.kind === 'workout') {
+      const session = sessions.find((item) => item.id === view.id);
+      if (session) {
+        return (
+          <WorkoutDetail
+            state={state}
+            session={session}
+            bests={bests.get(session.id) ?? []}
+            onBack={() => setView({ kind: 'workouts' })}
+          />
+        );
+      }
+    }
+    if (view.kind === 'lift') {
+      const lift = lifts.find((item) => item.key === view.key);
+      if (lift) return <LiftDetail lift={lift} onBack={() => setView({ kind: 'lifts' })} />;
+    }
+
+    const showLifts = view.kind === 'lifts' || view.kind === 'lift';
     return (
       <section className="screen">
         <header className="screen-head">
-          <div>
-            <p className="eyebrow">{selected.endedAt ? 'Workout' : 'Open workout'}</p>
-            <h2>{formatDateKey(selected.date)}</h2>
-          </div>
-          <button className="btn ghost" type="button" onClick={() => setSessionId(null)}>
-            Back
-          </button>
+          <h1>History</h1>
         </header>
-        <p className="session-line">
-          {formatDateKeyLong(selected.date)}
-          {' · '}
-          {setCount} set{setCount === 1 ? '' : 's'}
-        </p>
-        <div className="stack">
-          {lifts.map((lift) => (
-            <article key={lift.id} className="card exercise">
-              <div className="exercise-head">
-                <h3>{lift.name}</h3>
-              </div>
-              {lift.note ? <p className="exercise-note-text">{lift.note}</p> : null}
-              {lift.sets.length > 0 && (
-                <ol className="set-pills">
-                  {lift.sets.map((set) => (
-                    <li key={set.id}>
-                      <span className="pill">{formatSet(set.weight, set.reps)}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </article>
-          ))}
-          {lifts.length === 0 && <p className="muted">No sets logged this day.</p>}
+        <div className="segmented" role="group" aria-label="Show">
+          <button type="button" aria-pressed={!showLifts} onClick={() => switchList('workouts')}>
+            Workouts
+          </button>
+          <button type="button" aria-pressed={showLifts} onClick={() => switchList('lifts')}>
+            Lifts
+          </button>
         </div>
+        {showLifts ? (
+          <LiftList lifts={lifts} onOpen={(key) => openDetail({ kind: 'lift', key })} />
+        ) : (
+          <WorkoutList
+            state={state}
+            sessions={sessions}
+            bests={bests}
+            onOpen={(id) => openDetail({ kind: 'workout', id })}
+          />
+        )}
       </section>
     );
+  }
+}
+
+function WorkoutList({
+  state,
+  sessions,
+  bests,
+  onOpen,
+}: {
+  state: GymState;
+  sessions: Session[];
+  bests: Map<string, NewBest[]>;
+  onOpen: (id: string) => void;
+}) {
+  if (sessions.length === 0) {
+    return <p className="muted">No workouts yet. Log a set and it shows up here.</p>;
+  }
+
+  const months: Array<{ label: string; sessions: Session[] }> = [];
+  for (const session of sessions) {
+    const label = formatDateKey(session.date, { month: 'long', year: 'numeric' });
+    const current = months[months.length - 1];
+    if (current?.label === label) current.sessions.push(session);
+    else months.push({ label, sessions: [session] });
+  }
+
+  return months.map((month) => (
+    <section key={month.label} className="list-group">
+      <h2>
+        {month.label}
+        <small>
+          {month.sessions.length} workout{month.sessions.length === 1 ? '' : 's'}
+        </small>
+      </h2>
+      <ul className="list">
+        {month.sessions.map((session) => {
+          const stats = sessionStats(session, state.setEntries);
+          const newBests = bests.get(session.id)?.length ?? 0;
+          const details = [
+            `${stats.sets} set${stats.sets === 1 ? '' : 's'}`,
+            ...(stats.volume > 0 ? [formatVolume(stats.volume)] : []),
+            ...(stats.minutes === null ? [] : [formatMinutes(stats.minutes)]),
+          ];
+          return (
+            <li key={session.id}>
+              <button type="button" className="list-item" onClick={() => onOpen(session.id)}>
+                <span className="list-date">
+                  <strong>{formatDateKey(session.date, { day: 'numeric' })}</strong>
+                  {formatDateKey(session.date, { weekday: 'short' })}
+                </span>
+                <span className="list-text">
+                  <span>{sessionTitle(state, session)}</span>
+                  <small>{details.join(', ')}</small>
+                </span>
+                {!session.endedAt && <span className="tag">Open</span>}
+                {session.endedAt && newBests > 0 && (
+                  <span className="tag best">
+                    {newBests} best{newBests === 1 ? '' : 's'}
+                  </span>
+                )}
+                <span className="chevron">
+                  <ChevronIcon />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  ));
+}
+
+function DetailHead({ title, sub, onBack }: { title: string; sub: string; onBack: () => void }) {
+  return (
+    <header className="detail-head">
+      <button type="button" className="back-btn" onClick={onBack}>
+        <BackIcon />
+        History
+      </button>
+      <h1>{title}</h1>
+      <p className="muted">{sub}</p>
+    </header>
+  );
+}
+
+function WorkoutDetail({
+  state,
+  session,
+  bests,
+  onBack,
+}: {
+  state: GymState;
+  session: Session;
+  bests: NewBest[];
+  onBack: () => void;
+}) {
+  const { deleteSession } = useGym();
+  const { deleteSet, undoToast } = useSetDeletion();
+  const [error, setError] = useState<string | null>(null);
+
+  const bySlot = new Map<string, SetEntry[]>();
+  const ownSets = state.setEntries
+    .filter((set) => set.sessionId === session.id)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const set of ownSets) {
+    bySlot.set(set.programExerciseId, [...(bySlot.get(set.programExerciseId) ?? []), set]);
+  }
+  for (const note of state.exerciseNotes) {
+    if (note.sessionId === session.id && !bySlot.has(note.programExerciseId)) {
+      bySlot.set(note.programExerciseId, []);
+    }
+  }
+
+  async function onDelete() {
+    const count = ownSets.length;
+    if (
+      !window.confirm(
+        `Delete this workout and its ${count} set${count === 1 ? '' : 's'}? This can't be undone.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await deleteSession(session.id);
+      onBack();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete the workout');
+    }
   }
 
   return (
     <section className="screen">
-      <header className="screen-head">
-        <div>
-          <p className="eyebrow">Past workouts</p>
-          <h2>History</h2>
-        </div>
-      </header>
-      {sessions.length === 0 ? (
-        <p className="muted">No workouts yet. Log a set and it will show up here by date.</p>
-      ) : (
-        <div className="stack">
-          {sessions.map((session) => {
-            const grouped = groupSessionLifts(
-              session,
-              state.setEntries,
-              state.programExercises,
-              state.exerciseNotes,
-            );
-            return (
-              <button
-                key={session.id}
-                type="button"
-                className="history-item"
-                onClick={() => setSessionId(session.id)}
-              >
-                <span className="history-item-top">
-                  <span>{formatDateKey(session.date)}</span>
-                  {!session.endedAt && <span className="lock-pill on">Open</span>}
-                </span>
-                <span className="history-item-meta">{sessionSummary(grouped)}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <DetailHead
+        title={sessionTitle(state, session)}
+        sub={`${formatDateKeyLong(session.date)}${session.endedAt ? '' : ' (still open)'}`}
+        onBack={onBack}
+      />
+      <SessionSummary stats={sessionStats(session, state.setEntries)} bests={bests} />
+      <div className="stack">
+        {[...bySlot].map(([slotId, sets]) => {
+          const note = noteText(state.exerciseNotes, session.id, slotId);
+          return (
+            <article key={slotId} className="card">
+              <h2 className="card-title">
+                {state.programExercises.find((ex) => ex.id === slotId)?.name ?? 'Removed exercise'}
+              </h2>
+              {note && <p className="last-note">{note}</p>}
+              <ol className="set-list">
+                {[...sets].sort(inLogOrder).map((set, index) => (
+                  <LoggedSet key={set.id} entry={set} number={index + 1} onDelete={deleteSet} />
+                ))}
+              </ol>
+            </article>
+          );
+        })}
+        {bySlot.size === 0 && <p className="muted">No sets in this workout.</p>}
+      </div>
+      {error && <p className="form-error">{error}</p>}
+      <button type="button" className="btn danger delete-workout" onClick={() => void onDelete()}>
+        Delete workout
+      </button>
+      {undoToast}
+    </section>
+  );
+}
+
+function LiftList({ lifts, onOpen }: { lifts: LiftHistory[]; onOpen: (key: string) => void }) {
+  if (lifts.length === 0) {
+    return <p className="muted">Log a few sets and each lift’s progress shows up here.</p>;
+  }
+  return (
+    <ul className="list lifts">
+      {lifts.map((lift) => (
+        <li key={lift.key}>
+          <button type="button" className="list-item" onClick={() => onOpen(lift.key)}>
+            <span className="list-text">
+              <span>{lift.name}</span>
+              <small>
+                {lift.points.length} workout{lift.points.length === 1 ? '' : 's'}
+              </small>
+            </span>
+            <span className="list-value">
+              {formatSet(lift.best.weight, lift.best.reps)}
+              <small>best</small>
+            </span>
+            <span className="chevron">
+              <ChevronIcon />
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LiftDetail({ lift, onBack }: { lift: LiftHistory; onBack: () => void }) {
+  const bodyweight = lift.best.weight === 0;
+  const topEstimate = Math.max(
+    ...lift.points.flatMap((point) => point.sets.map((set) => estimatedMax(set))),
+  );
+  return (
+    <section className="screen">
+      <DetailHead
+        title={lift.name}
+        sub={`${lift.points.length} workout${lift.points.length === 1 ? '' : 's'} logged`}
+        onBack={onBack}
+      />
+      <StatRow
+        items={[
+          { label: 'Best set', value: formatSet(lift.best.weight, lift.best.reps) },
+          ...(bodyweight
+            ? []
+            : [{ label: 'Estimated 1-rep max', value: `${Math.round(topEstimate)} kg` }]),
+        ]}
+      />
+      <div className="card">
+        <LineChart
+          title={bodyweight ? 'Most reps in a set' : 'Heaviest set, kg'}
+          points={lift.points.map(({ sessionId, date, top }) => ({
+            id: sessionId,
+            date,
+            value: bodyweight ? top.reps : top.weight,
+            label: formatSet(top.weight, top.reps),
+          }))}
+        />
+      </div>
+      <table className="lift-table">
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Sets, kg × reps</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...lift.points].reverse().map((point) => (
+            <tr key={point.sessionId}>
+              <th scope="row">
+                {formatDateKey(point.date, { day: 'numeric', month: 'short', year: 'numeric' })}
+              </th>
+              <td>{formatLastSetsCompact(point.sets)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

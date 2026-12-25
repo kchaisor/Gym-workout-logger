@@ -1,13 +1,22 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { HistoryScreen } from './HistoryScreen';
+import { HistoryIcon, LogIcon, ProgramIcon, SettingsIcon } from './icons';
 import { LogScreen } from './LogScreen';
 import { ProgramScreen } from './ProgramScreen';
+import { useRestAlert } from './restAlert';
 import { RestTimerDock } from './RestTimerDock';
 import { SettingsScreen } from './SettingsScreen';
-import { DEFAULT_REST_SECONDS, normalizeRestSeconds } from './restTimer';
+import { normalizeRestSeconds } from './restTimer';
 import { useGym } from './store';
 
 type Tab = 'log' | 'history' | 'program' | 'settings';
+
+const TABS = [
+  { id: 'log', label: 'Log', Icon: LogIcon },
+  { id: 'history', label: 'History', Icon: HistoryIcon },
+  { id: 'program', label: 'Program', Icon: ProgramIcon },
+  { id: 'settings', label: 'Settings', Icon: SettingsIcon },
+] as const;
 
 export function App() {
   const { ready, error, state } = useGym();
@@ -32,48 +41,49 @@ export function App() {
 }
 
 function LoadedApp() {
-  const { state, backupDue, dismissBackupNudge, bumpRestTimer, setRestTimerDraft } = useGym();
+  const {
+    state,
+    saveError,
+    openSession,
+    backupDue,
+    dismissBackupNudge,
+    bumpRestTimer,
+    setRestTimerDraft,
+  } = useGym();
   const [tab, setTab] = useState<Tab>(state?.program.locked ? 'log' : 'program');
+  const [logCategoryId, setLogCategoryId] = useState<string | null>(null);
+
+  const restTimer = state?.logDraft?.restTimer ?? null;
+  const clearRest = useCallback(() => {
+    void setRestTimerDraft(null).catch(() => undefined);
+  }, [setRestTimerDraft]);
+  useRestAlert(restTimer, state?.prefs.restAlert ?? true, clearRest);
 
   if (!state) return null;
 
-  const restTimer = state.logDraft?.restTimer ?? null;
-  const restPreset = normalizeRestSeconds(state.prefs.restSeconds ?? DEFAULT_REST_SECONDS);
-
   return (
-    <div className={`shell${restTimer ? ' has-rest-dock' : ''}`}>
-      {tab !== 'log' && (
-        <header className="app-bar">
-          <div>
-            <p className="brand">Gym Log</p>
-            <p className="heaviest">{state.program.title}</p>
-          </div>
-          <span className={state.program.locked ? 'lock-pill on' : 'lock-pill'}>
-            {state.program.locked ? 'Locked' : 'Unlocked'}
-          </span>
-        </header>
+    <div className="shell">
+      {saveError && (
+        <div className="banner error" role="alert">
+          <p>
+            Your last change isn’t saved on this phone ({saveError}). Export a backup from Settings
+            before closing the app.
+          </p>
+        </div>
       )}
 
-      {backupDue && (
-        <div className="banner nudge">
-          <p>Time to export a backup of your gym log.</p>
-          <div className="banner-actions">
-            <button
-              className="btn primary"
-              type="button"
-              onClick={() => {
-                setTab('settings');
-                requestAnimationFrame(() => {
-                  document.getElementById('backup-export')?.scrollIntoView({ block: 'start' });
-                });
-              }}
-            >
-              Export
+      {/* Mid-workout is the wrong moment to ask for a backup. */}
+      {backupDue && !openSession && tab !== 'settings' && (
+        <div className="banner">
+          <p>It’s been a while since your last backup.</p>
+          <div className="btn-pair">
+            <button className="btn primary" type="button" onClick={() => setTab('settings')}>
+              Back up
             </button>
             <button
               className="btn ghost"
               type="button"
-              onClick={() => void dismissBackupNudge()}
+              onClick={() => void dismissBackupNudge().catch(() => undefined)}
             >
               Not now
             </button>
@@ -81,52 +91,41 @@ function LoadedApp() {
         </div>
       )}
 
-      <main className="main">
-        {tab === 'log' && <LogScreen onNeedProgram={() => setTab('program')} />}
+      <main className="main" key={tab}>
+        {tab === 'log' && (
+          <LogScreen
+            categoryId={logCategoryId}
+            onSelectCategory={setLogCategoryId}
+            onNeedProgram={() => setTab('program')}
+          />
+        )}
         {tab === 'history' && <HistoryScreen />}
-        {tab === 'program' && <ProgramScreen />}
+        {tab === 'program' && <ProgramScreen onLocked={() => setTab('log')} />}
         {tab === 'settings' && <SettingsScreen />}
       </main>
 
       {restTimer && (
         <RestTimerDock
           timer={restTimer}
-          activePreset={restPreset}
-          onPreset={(seconds) => void bumpRestTimer(seconds)}
-          onExtend30={() => void bumpRestTimer('extend30')}
-          onDismiss={() => void setRestTimerDraft(null)}
+          activePreset={normalizeRestSeconds(state.prefs.restSeconds)}
+          onPreset={(seconds) => void bumpRestTimer(seconds).catch(() => undefined)}
+          onExtend30={() => void bumpRestTimer('extend30').catch(() => undefined)}
+          onDismiss={clearRest}
         />
       )}
 
       <nav className="tab-bar" aria-label="Primary">
-        <button
-          type="button"
-          className={tab === 'log' ? 'tab on' : 'tab'}
-          onClick={() => setTab('log')}
-        >
-          Log
-        </button>
-        <button
-          type="button"
-          className={tab === 'history' ? 'tab on' : 'tab'}
-          onClick={() => setTab('history')}
-        >
-          History
-        </button>
-        <button
-          type="button"
-          className={tab === 'program' ? 'tab on' : 'tab'}
-          onClick={() => setTab('program')}
-        >
-          Program
-        </button>
-        <button
-          type="button"
-          className={tab === 'settings' ? 'tab on' : 'tab'}
-          onClick={() => setTab('settings')}
-        >
-          Settings
-        </button>
+        {TABS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={tab === id ? 'page' : undefined}
+            onClick={() => setTab(id)}
+          >
+            <Icon />
+            {label}
+          </button>
+        ))}
       </nav>
     </div>
   );

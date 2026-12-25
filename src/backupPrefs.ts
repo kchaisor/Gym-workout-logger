@@ -31,6 +31,7 @@ export function defaultBackupPrefs(
     lastResetAt: now.toISOString(),
     sessionCountAtReset: sessionCount,
     restSeconds: DEFAULT_REST_SECONDS,
+    restAlert: true,
   };
 }
 
@@ -50,6 +51,7 @@ export function normalizeBackupPrefs(
     lastResetAt: typeof raw.lastResetAt === 'string' ? raw.lastResetAt : defaults.lastResetAt,
     sessionCountAtReset: clampInt(raw.sessionCountAtReset, sessionCount, 1_000_000),
     restSeconds: normalizeRestSeconds(raw.restSeconds),
+    restAlert: typeof raw.restAlert === 'boolean' ? raw.restAlert : defaults.restAlert,
   };
 }
 

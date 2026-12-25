@@ -22,45 +22,62 @@ export function RestTimerDock({
   onDismiss: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
+  const [choosing, setChoosing] = useState(false);
 
   useEffect(() => {
+    setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, []);
+  }, [timer.endsAtMs]);
 
   const left = restSecondsLeft(timer.endsAtMs, now);
+  const done = left === 0;
 
   return (
-    <div className="rest-dock" role="timer" aria-live="polite">
-      <div className="rest-dock-left">
-        <span className={left === 0 ? 'rest-dock-clock done' : 'rest-dock-clock'}>
-          {formatRestClock(left)}
-        </span>
-        <div className="rest-dock-meta">
-          <div className="rest-dock-title">
-            Rest · {timer.exerciseName} set {timer.setNumber}
-          </div>
-          <div className="rest-dock-next">Next: {timer.nextLabel}</div>
-        </div>
-      </div>
-      <div className="rest-dock-pills">
-        {REST_PRESETS.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            className={preset === activePreset ? 'rest-dock-pill on' : 'rest-dock-pill'}
-            onClick={() => onPreset(preset)}
-          >
-            {formatRestPresetLabel(preset)}
-          </button>
-        ))}
-        <button type="button" className="rest-dock-pill" onClick={onExtend30}>
+    <section className={done ? 'rest-dock done' : 'rest-dock'} aria-label="Rest timer">
+      <div className="rest-row">
+        <button
+          type="button"
+          className="rest-main"
+          aria-expanded={choosing}
+          aria-label={`Rest, ${formatRestClock(left)} left. Change rest length`}
+          onClick={() => setChoosing((open) => !open)}
+        >
+          <span className="rest-clock">{done ? 'Go' : formatRestClock(left)}</span>
+          <span className="rest-meta">
+            <span className="rest-title">{done ? 'Rest is over' : 'Resting'}</span>
+            <span className="rest-sub">
+              {timer.exerciseName}, set {timer.setNumber} done
+            </span>
+          </span>
+        </button>
+        <button type="button" className="btn ghost" onClick={onExtend30}>
           +30s
         </button>
-        <button type="button" className="rest-dock-pill dismiss" aria-label="Dismiss rest" onClick={onDismiss}>
-          ×
+        <button type="button" className="btn ghost" onClick={onDismiss}>
+          {done ? 'Close' : 'Skip'}
         </button>
       </div>
-    </div>
+      {choosing && (
+        <div className="segmented" role="group" aria-label="Rest length">
+          {REST_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={preset === activePreset}
+              onClick={() => {
+                onPreset(preset);
+                setChoosing(false);
+              }}
+            >
+              {formatRestPresetLabel(preset)}
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="visually-hidden" role="status">
+        {done ? 'Rest is over' : ''}
+      </span>
+    </section>
   );
 }

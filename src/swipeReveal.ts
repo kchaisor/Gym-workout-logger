@@ -54,7 +54,7 @@ export function swipeReleaseAction(
 }
 
 const SWIPE_EXCLUDE_SELECTOR =
-  '.set-chk, .set-val-input, .step-btn, input, textarea, button, .set-swipe-delete, .set-edit-actions';
+  'input, textarea, button';
 
 export function isSwipeExcludedTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;

@@ -26,10 +26,20 @@ Preview also uses `/Gym-workout-logger/`.
 
 1. **Program** — seed days (Leg day, Upper body, Push) and exercises. Edit while unlocked.
 2. **Lock** — program stays fixed until you explicitly unlock.
-3. **Log** — pick the workout date (defaults to today), then record weight + reps against the locked program. Optional notes sit under each exercise and stay with that day’s history. Logging a set starts a compact rest countdown on that exercise (default 3 min; tap 2m / 3m / 5m).
-4. Every exercise shows **heaviest so far** (max weight, then reps) in small muted text — lifetime, not per day.
-5. **History** — past sessions newest-first by date; tap one to see that day's exercises and sets.
-6. **Settings** — export full backup JSON; import/restore replaces local IndexedDB data (dates round-trip).
+3. **Log** — opens on the next day in your rotation. Tap or type weight and reps, log the set, and the rest timer starts (2, 3 or 5 min). The card shows last time, your lifetime best and last time's note. Swipe a logged set to delete it.
+4. **Finish** — see time, sets, total lifted and any new bests before closing the workout.
+5. **History** — past workouts, which you can correct or delete, and a progress chart for every lift.
+6. **Settings** — rest timer, backup and restore, backup reminders, optional automatic backup.
+
+A lift with the same name on two days shares one lifetime best. Removing or swapping an exercise keeps its logged sets.
+
+## Checks
+
+```bash
+npm test
+npm run build && npm run preview   # then, in another terminal:
+npm run check:ui
+```
 
 ## PWA (iPhone Safari)
 

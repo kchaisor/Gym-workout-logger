@@ -7,7 +7,8 @@ import {
   type AutoBackupStatus,
 } from './autoBackup';
 import { backupFilename } from './backup';
-import { DEFAULT_AFTER_SESSIONS, DEFAULT_EVERY_DAYS } from './backupPrefs';
+import { DEFAULT_AFTER_SESSIONS, DEFAULT_EVERY_DAYS, loggedSessionCount } from './backupPrefs';
+import { normalizeRestSeconds, REST_PRESETS } from './restTimer';
 import { useGym } from './store';
 
 function parseCount(raw: string, fallback: number, max: number): number {
@@ -20,11 +21,11 @@ function formatLastBackup(iso: string | null): string {
   if (!iso) return 'Never';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return 'Never';
-  return date.toLocaleString();
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export function SettingsScreen() {
-  const { exportBackup, importBackup, state, setBackupPrefs } = useGym();
+  const { exportBackup, markBackedUp, importBackup, state, setBackupPrefs } = useGym();
   const fileRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [daysDraft, setDaysDraft] = useState(String(state?.prefs.everyDays ?? DEFAULT_EVERY_DAYS));
@@ -57,7 +58,7 @@ export function SettingsScreen() {
     setSessionsDraft(String(state.prefs.afterSessions));
   }, [state?.prefs.afterSessions, state?.prefs.everyDays]);
 
-  async function downloadBackupJson(json: string) {
+  function downloadBackupJson(json: string) {
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -71,7 +72,8 @@ export function SettingsScreen() {
     setStatus(null);
     try {
       const json = await exportBackup();
-      await downloadBackupJson(json);
+      downloadBackupJson(json);
+      await markBackedUp();
       setStatus('Backup downloaded.');
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Export failed');
@@ -90,10 +92,12 @@ export function SettingsScreen() {
       };
       if (nav.canShare?.({ files: [file] }) && nav.share) {
         await nav.share({ files: [file] });
+        await markBackedUp();
         setStatus('Backup shared.');
         return;
       }
-      await downloadBackupJson(json);
+      downloadBackupJson(json);
+      await markBackedUp();
       setStatus('Backup downloaded.');
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
@@ -142,132 +146,159 @@ export function SettingsScreen() {
     refreshAutoStatus();
   }
 
+  if (!state) return null;
+  const { prefs } = state;
+  const restSeconds = normalizeRestSeconds(prefs.restSeconds);
+  const workoutCount = loggedSessionCount(state.setEntries);
+
   return (
     <section className="screen">
       <header className="screen-head">
-        <div>
-          <p className="eyebrow">This device</p>
-          <h2>Settings</h2>
-        </div>
+        <h1>Settings</h1>
       </header>
 
-      <article className="card" id="backup-export">
-        <h3>Backup</h3>
-        <p className="muted">
-          Full JSON of program, sessions, and sets. Stored in IndexedDB until you export.
-        </p>
-        <div className="btn-col">
-          <button className="btn primary" type="button" onClick={() => void onExport()}>
-            Export JSON
-          </button>
-          <button className="btn ghost" type="button" onClick={() => void onShareBackup()}>
-            Share backup
-          </button>
-          <button className="btn ghost" type="button" onClick={() => fileRef.current?.click()}>
-            Import / restore
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(event) => void onPickFile(event.target.files?.[0])}
-          />
-        </div>
-        {status && <p className="banner-note">{status}</p>}
-      </article>
-
-      <article className="card">
-        <h3>Auto-backup</h3>
-        <p className="muted">
-          After a session ends, when the app opens, or when you come back online — uploads changed
-          data to your Apps Script endpoint (text/plain POST, token in query string).
-        </p>
-        <label className="stack-label">
-          <span>Endpoint URL</span>
-          <input
-            type="url"
-            inputMode="url"
-            autoComplete="off"
-            placeholder="https://script.google.com/macros/s/…/exec"
-            value={endpointDraft}
-            onChange={(event) => setEndpointDraft(event.target.value)}
-            onBlur={saveAutoBackupConfig}
-            aria-label="Auto-backup endpoint URL"
-          />
-        </label>
-        <label className="stack-label">
-          <span>Token</span>
-          <input
-            type="password"
-            autoComplete="off"
-            placeholder="Shared secret"
-            value={tokenDraft}
-            onChange={(event) => setTokenDraft(event.target.value)}
-            onBlur={saveAutoBackupConfig}
-            aria-label="Auto-backup token"
-          />
-        </label>
-        <p className="heaviest">Last backup: {formatLastBackup(autoStatus.lastAt)}</p>
-        {autoStatus.lastError && (
-          <p className="subtle-error" role="status">
-            Last attempt: {autoStatus.lastError}
-          </p>
-        )}
-      </article>
-
-      <article className="card">
-        <h3>Backup reminder</h3>
-        <p className="muted">
-          Gentle nudge to export — whichever comes first. Default is {DEFAULT_EVERY_DAYS} days or{' '}
-          {DEFAULT_AFTER_SESSIONS} sessions.
-        </p>
-        <label className="toggle-row">
-          <span>Remind me to export</span>
-          <input
-            type="checkbox"
-            checked={state?.prefs.remindEnabled ?? true}
-            onChange={(event) => void setBackupPrefs({ remindEnabled: event.target.checked })}
-          />
-        </label>
-        <div className="prefs-grid">
-          <label>
-            <span>Every N days</span>
+      <div className="stack">
+        <article className="card">
+          <h2 className="card-title">Rest timer</h2>
+          <div className="segmented" role="group" aria-label="Rest length">
+            {REST_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={preset === restSeconds}
+                onClick={() => void setBackupPrefs({ restSeconds: preset })}
+              >
+                {preset / 60} min
+              </button>
+            ))}
+          </div>
+          <label className="toggle-row">
+            <span>
+              Alert when rest ends
+              <small>
+                Keeps the screen on while you rest, then beeps. iPhone stays quiet if you switch
+                apps, lock the phone or have silent mode on.
+              </small>
+            </span>
             <input
-              inputMode="numeric"
-              value={daysDraft}
-              onChange={(event) => setDaysDraft(event.target.value)}
-              onBlur={() => void saveDays()}
-              aria-label="Remind every N days"
+              type="checkbox"
+              role="switch"
+              checked={prefs.restAlert}
+              onChange={(event) => void setBackupPrefs({ restAlert: event.target.checked })}
             />
           </label>
-          <label>
-            <span>After N sessions</span>
+        </article>
+
+        <article className="card" id="backup-export">
+          <h2 className="card-title">Backup</h2>
+          <p className="muted">
+            Your log lives only on this phone. Save a copy somewhere else now and then.
+          </p>
+          <p className="muted">Last saved copy: {formatLastBackup(prefs.lastExportedAt)}</p>
+          <div className="btn-col">
+            <button className="btn primary" type="button" onClick={() => void onShareBackup()}>
+              Share backup
+            </button>
+            <div className="btn-pair">
+              <button className="btn ghost" type="button" onClick={() => void onExport()}>
+                Download
+              </button>
+              <button className="btn ghost" type="button" onClick={() => fileRef.current?.click()}>
+                Restore
+              </button>
+            </div>
             <input
-              inputMode="numeric"
-              value={sessionsDraft}
-              onChange={(event) => setSessionsDraft(event.target.value)}
-              onBlur={() => void saveSessions()}
-              aria-label="Remind after N sessions"
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={(event) => void onPickFile(event.target.files?.[0])}
+            />
+          </div>
+          {status && (
+            <p className="status-line" role="status">
+              {status}
+            </p>
+          )}
+
+          <label className="toggle-row">
+            <span>Remind me to back up</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={prefs.remindEnabled}
+              onChange={(event) => void setBackupPrefs({ remindEnabled: event.target.checked })}
             />
           </label>
-        </div>
-        <p className="heaviest">Set a field to 0 to ignore that trigger.</p>
-      </article>
+          {prefs.remindEnabled && (
+            <>
+              <div className="btn-pair">
+                <label className="field">
+                  <span>After days</span>
+                  <input
+                    inputMode="numeric"
+                    value={daysDraft}
+                    onChange={(event) => setDaysDraft(event.target.value)}
+                    onBlur={() => void saveDays()}
+                  />
+                </label>
+                <label className="field">
+                  <span>After workouts</span>
+                  <input
+                    inputMode="numeric"
+                    value={sessionsDraft}
+                    onChange={(event) => setSessionsDraft(event.target.value)}
+                    onBlur={() => void saveSessions()}
+                  />
+                </label>
+              </div>
+              <p className="muted">Whichever comes first. Use 0 to turn one off.</p>
+            </>
+          )}
+        </article>
 
-      <article className="card">
-        <h3>About</h3>
-        <p className="muted">
-          Local-first gym logger. No accounts, no cloud. History stays on this phone. Add to Home
-          Screen from Safari for the PWA.
-        </p>
-        {state && (
-          <p className="heaviest">
-            {state.program.title} · {state.setEntries.length} sets · updated{' '}
-            {new Date(state.program.updatedAt).toLocaleDateString()}
+        <details className="card">
+          <summary className="card-title">Automatic backup</summary>
+          <p className="muted">
+            Uploads changes to your own Google Apps Script when you finish a workout, open the app
+            or come back online.
           </p>
-        )}
-      </article>
+          <label className="field">
+            <span>Endpoint URL</span>
+            <input
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="https://script.google.com/macros/s/…/exec"
+              value={endpointDraft}
+              onChange={(event) => setEndpointDraft(event.target.value)}
+              onBlur={saveAutoBackupConfig}
+            />
+          </label>
+          <label className="field">
+            <span>Token</span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="Shared secret"
+              value={tokenDraft}
+              onChange={(event) => setTokenDraft(event.target.value)}
+              onBlur={saveAutoBackupConfig}
+            />
+          </label>
+          <p className="muted">Last upload: {formatLastBackup(autoStatus.lastAt)}</p>
+          {autoStatus.lastError && (
+            <p className="form-error" role="status">
+              Last attempt failed: {autoStatus.lastError}
+            </p>
+          )}
+        </details>
+
+        <p className="muted about">
+          {workoutCount} workout{workoutCount === 1 ? '' : 's'} and {state.setEntries.length} sets
+          on this phone. Works offline.
+        </p>
+      </div>
     </section>
   );
 }

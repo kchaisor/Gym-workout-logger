@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatLastSetsCompact, formatPrBadge, progressionBadge } from './progression';
+import { formatLastSetsCompact, progressionBadge } from './progression';
 import type { SetEntry } from './types';
 
 function sets(rows: Array<[number, number]>): SetEntry[] {
@@ -18,7 +18,7 @@ describe('progressionBadge', () => {
   it('suggests +2.5 kg when all sets hit top reps at one weight', () => {
     const badge = progressionBadge(sets([[70, 8], [70, 8], [70, 8]]));
     expect(badge?.kind).toBe('earn-weight');
-    expect(badge?.label).toContain('try +2.5 kg');
+    expect(badge?.label).toBe('Try 72.5 kg');
     if (badge?.kind === 'earn-weight') {
       expect(badge.suggestedWeight).toBe(72.5);
     }
@@ -32,9 +32,10 @@ describe('progressionBadge', () => {
 
   it('formats last session compact list', () => {
     expect(formatLastSetsCompact(sets([[80, 8], [80, 8], [80, 7]]))).toBe('80×8, 80×8, 80×7');
+    expect(formatLastSetsCompact(sets([[0, 12], [0, 10]]))).toBe('12, 10 reps');
   });
 
-  it('formats PR badge from heaviest', () => {
-    expect(formatPrBadge({ weight: 85, reps: 5 })).toBe('🏆 PR 85kg × 5');
+  it('does not suggest adding weight to a bodyweight lift', () => {
+    expect(progressionBadge(sets([[0, 12], [0, 12]]))).toBeNull();
   });
 });
